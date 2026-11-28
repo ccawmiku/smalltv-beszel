@@ -267,22 +267,23 @@ void Display::drawError(const char* title, const char* msg) {
 }
 
 void Display::drawOtaProgress(uint8_t pct) {
+    // File-system uploads close LittleFS before writing. Never load a VLW font
+    // from this callback: use only the built-in TFT font and primitives.
     if (!s_otaChrome) {
+        releaseFont();
         clear();
         drawLogo(SCREEN_W/2 - 8, 30, Theme::AMBER);
-        useFont("Silkscreen-16");
         tft.setTextDatum(MC_DATUM);
+        tft.setTextFont(1);
+        tft.setTextSize(2);
         tft.setTextColor(Theme::INK, Theme::BG);
         tft.drawString("SMALLTV", SCREEN_W/2, 58);
-        useFont("Silkscreen-12");
         tft.setTextColor(Theme::CORAL, Theme::BG);
         tft.drawString("UPDATING", SCREEN_W/2, 82);
-
-        useFont("DMMono-11");
+        tft.setTextSize(1);
         tft.setTextColor(Theme::MUTED, Theme::BG);
         tft.drawString("do not unplug", SCREEN_W/2, 178);
         tft.drawString("v" FW_VERSION, SCREEN_W/2, 200);
-
         s_otaChrome = true;
         s_otaLastPct = -1;
     }
@@ -290,10 +291,11 @@ void Display::drawOtaProgress(uint8_t pct) {
 
     char buf[6]; snprintf(buf, sizeof(buf), "%u%%", (unsigned)pct);
     tft.fillRect(SCREEN_W/2 - 32, 100, 64, 32, Theme::BG);
-    useFont("Silkscreen-16");
+    tft.setTextFont(4);
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(Theme::CORAL, Theme::BG);
-    tft.drawString(buf, SCREEN_W/2, 110);
+    tft.drawString(buf, SCREEN_W/2, 112);
+    tft.setTextFont(1);
 
     int barX = 12, barY = 148, barW = SCREEN_W - 24, barH = 12;
     tft.drawRect(barX, barY, barW, barH, Theme::LINE);
