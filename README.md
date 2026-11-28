@@ -1,20 +1,17 @@
-# SmallTV Beszel
+# SmallTV Beszel v0.2
 
-GeekMagic SmallTV-Ultra 的单屏时钟与 Beszel 监控固件。项目从零建立，只保留一屏，不包含画廊、额度、天气、轮播或多页面。
+GeekMagic SmallTV-Ultra 的单屏时钟与 Beszel 多设备摘要固件。主屏使用 VT323-86 时间、统一尺寸的五组像素方块和网络监控状态，不包含画廊、额度、天气、轮播或多页面。
 
 ```text
-2026-11-28 WED                 ● LIVE
-         20:48
-
-1 ROUTER                       UP
-CPU 12%   MEM 38%
-DSK 44%   TMP 54C
-────────────────────────────────
-2 NAS                          UP
-CPU  8%   MEM 42%
-DSK 61%   TMP 43C
-────────────────────────────────
-BESZEL SYNC             AGE 12s
+             20:48
+────────────────────────────────────
+DEV   ■ ■ ■ ■ ■ ■
+LOAD  ■ ■ ■ ■ ■ ■
+RAM   ■ ■ ■ ■ ■ ■
+────────────────────────────────────
+ICMP  ▣ ▣ ▣ ▣
+TCP   ▣ ▣ ▣ ▣
+────────────────────────────────────
 ```
 
 ## 组成
@@ -30,13 +27,20 @@ BESZEL SYNC             AGE 12s
 SmallTV ESP8266 --HTTP LAN--> Beszel Bridge:8092 --PocketBase auth--> Beszel Hub:8090
 ```
 
-电视只保存 Bridge URL，不保存 Beszel 账号或 Token。Bridge 使用专用 `readonly` 用户并只监听局域网。
+电视只保存 Bridge URL，不保存 Beszel 账号或 Token。Bridge 使用专用 `readonly` 用户、读取全部设备与 ICMP/TCP 网络监控，并且只监听局域网。
+
+方块语义：
+
+- DEV：绿色在线、黄色警告、灰色离线。
+- LOAD：设备 CPU/内存/磁盘中的最高资源压力，绿/黄/红分级。
+- RAM：内存占用，绿/黄/红分级。
+- ICMP/TCP：每个方块上半为丢包、下半为延迟。
 
 设备网页、OTA 和配网热点都启用认证：用户名固定为 `admin`，密码由设备工厂 MAC 生成并显示在配网屏幕。不要把该密码或设置备份提交到仓库。
 
 ## 时间渲染
 
-时间不使用 `drawString()` 动态计算数字宽度。四个数字是固定像素槽位，冒号也是独立槽位；分钟变化时只清理发生变化的 42×58 区域。这套实现专门避免旧版 `VT323-86` 三段式绘制造成的数字残留和叠层。
+时间使用上游 glimmer 的 `VT323-86` VLW 字体。字体版本缺失时保留内置像素数字作为迁移兜底；正式文件系统更新后使用 VT323。分钟变化时清空整个时间矩形并重画，避免分段槽位产生叠层。
 
 ## 构建
 
@@ -79,7 +83,7 @@ go test ./...
 http://192.168.1.1:8092/v1/snapshot
 ```
 
-Bridge 不加入 Cloudflare Tunnel，不暴露到公网。
+Bridge 不加入 Cloudflare Tunnel，不暴露到公网。`/v1/snapshot` schema 2 同时返回完整设备摘要、ICMP/TCP 监控以及前两台 legacy hosts。
 
 ## 许可与来源
 

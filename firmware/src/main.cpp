@@ -107,7 +107,7 @@ static void fetchBeszel() {
     const bool ok = Beszel::fetch(g_settings.bridgeUrl, next);
     if (ok) {
         g_snapshot = next;
-        Serial.printf("[beszel] ok hosts=%u http=%d\n", g_snapshot.count, mainLastBridgeHttp());
+        Serial.printf("[beszel] ok hosts=%u http=%d\n", g_snapshot.deviceCount, mainLastBridgeHttp());
     } else if (g_snapshot.valid) {
         g_snapshot.fresh = false;
         strncpy(g_snapshot.error, next.error, sizeof(g_snapshot.error) - 1);

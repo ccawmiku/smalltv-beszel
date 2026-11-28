@@ -23,20 +23,17 @@ The display never owns Beszel credentials. The bridge keeps the login token in m
 - `core/storage.*`: `smalltv-beszel/1` settings schema in LittleFS.
 - `core/web.*`: Chinese settings UI, backup/restore and web OTA.
 - `data/beszel.*`: HTTP bridge client and compact fixed-size host model.
-- `ui/screen.*`: the only normal screen.
+- `ui/screen.*`: the only normal screen: VT323-86 time plus uniform-square DEV/LOAD/RAM/ICMP/TCP groups.
 - `main.cpp`: Wi-Fi, NTP, refresh scheduling and partial redraw ticks.
 
 ## Clock rendering invariant
 
-The previous implementation measured one glyph with `textWidth("0")` and split `HH`, `:`, `MM` into independent text draws. The new renderer does not use smooth-font metrics for time.
+Time uses the upstream `VT323-86` VLW font. A small built-in digit renderer is retained only as a migration fallback when the new LittleFS has not yet been uploaded.
 
-- Each digit owns a fixed `42 x 58` cell.
-- Each glyph is a hard-coded 5x7 bitmap scaled by 7.
-- The colon occupies a separate column between the two digit pairs.
-- A minute change repaints only digits whose value changed.
-- `verify_clock.py` checks all `00:00..23:59` minute transitions and rejects slot overlap.
-
-No time slot overlaps the colon or another digit cell.
+- The complete time rectangle is cleared on a minute change.
+- Hours, colon and minutes are rendered from the same VT323-86 metrics after the clear.
+- No cached per-glyph geometry is used.
+- `verify_clock.py` guards the joint-rectangle clock and uniform square layout.
 
 ## Refresh policy
 
@@ -44,6 +41,7 @@ No time slot overlaps the colon or another digit cell.
 - Full screen draw: boot or settings change.
 - Clock partial draw: only changed digit cells and the date.
 - Beszel fetch: 10-600 seconds according to settings, default 30 seconds.
+- Snapshot schema 2 supplies all devices plus ICMP/TCP monitor summaries.
 - Stale data: preserve last hosts, set `fresh=false`, show `STALE`.
 - Offline: show `OFFLINE`, keep the clock running.
 

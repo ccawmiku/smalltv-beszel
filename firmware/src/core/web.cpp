@@ -67,16 +67,31 @@ static void handleState() {
     const time_t now = time(nullptr);
     doc["time_synced"] = now > 1000000000L;
     doc["epoch"] = (uint32_t)now;
-    JsonArray hosts = doc["hosts"].to<JsonArray>();
-    for (int i = 0; i < snapshot->count && i < BESZEL_MAX_HOSTS; ++i) {
-        const BeszelHost& src = snapshot->hosts[i];
-        JsonObject host = hosts.add<JsonObject>();
-        host["name"] = src.name;
-        host["status"] = src.status;
-        host["cpu"] = src.cpu;
-        host["mem"] = src.mem;
-        host["disk"] = src.disk;
-        host["temp"] = src.temp;
+    JsonObject devices = doc["devices"].to<JsonObject>();
+    devices["total"] = snapshot->totalDevices;
+    devices["online"] = snapshot->onlineDevices;
+    devices["warn"] = snapshot->warnDevices;
+    devices["offline"] = snapshot->offlineDevices;
+    JsonArray deviceItems = devices["items"].to<JsonArray>();
+    for (uint8_t i = 0; i < snapshot->deviceCount; ++i) {
+        JsonObject item = deviceItems.add<JsonObject>();
+        item["s"] = snapshot->devices[i].status;
+        item["l"] = snapshot->devices[i].load;
+        item["r"] = snapshot->devices[i].ram;
+    }
+
+    JsonObject network = doc["network"].to<JsonObject>();
+    JsonArray icmp = network["icmp"].to<JsonArray>();
+    for (uint8_t i = 0; i < snapshot->icmpCount; ++i) {
+        JsonObject item = icmp.add<JsonObject>();
+        item["loss"] = snapshot->icmp[i].loss;
+        item["latency"] = snapshot->icmp[i].latency;
+    }
+    JsonArray tcp = network["tcp"].to<JsonArray>();
+    for (uint8_t i = 0; i < snapshot->tcpCount; ++i) {
+        JsonObject item = tcp.add<JsonObject>();
+        item["loss"] = snapshot->tcp[i].loss;
+        item["latency"] = snapshot->tcp[i].latency;
     }
     sendJson(doc);
 }

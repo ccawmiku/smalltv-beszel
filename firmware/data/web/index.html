@@ -43,7 +43,7 @@
           <label>WiFi 名称<input name="wifiSSID" autocomplete="off" required></label>
           <label>WiFi 密码<input name="wifiPass" type="password" autocomplete="new-password" placeholder="留空或 *** 表示不修改"></label>
           <label>Beszel Bridge 地址<input name="bridgeUrl" type="url" required placeholder="http://192.168.1.1:8092/v1/snapshot"></label>
-          <p class="hint">只使用局域网 HTTP 地址。Beszel 账号密码保存于路由器 Bridge，不进入电视固件。网页用户名为 admin，密码显示在设备配网屏幕。</p>
+          <p class="hint">只使用局域网 HTTP 地址。Beszel 账号密码保存于路由器 Bridge，不进入电视固件。网页用户名为 admin，密码显示在设备配网屏幕。主屏使用设备状态、负载、内存及 ICMP/TCP 方块。</p>
         </fieldset>
 
         <fieldset>
@@ -53,7 +53,6 @@
           <label>Beszel 刷新间隔（秒）<input name="refreshSec" type="number" min="10" max="600" required></label>
           <div class="checks">
             <label><input name="invertDisplay" type="checkbox"> 屏幕反色</label>
-            <label><input name="showTemperature" type="checkbox"> 显示温度</label>
           </div>
         </fieldset>
 

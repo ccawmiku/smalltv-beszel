@@ -4,15 +4,16 @@
 
 ## 必须遵守
 
-1. 正常屏幕只有一个：顶部日期/链路状态、主时钟、两个 Beszel 主机摘要、底部数据年龄。
-2. 时间必须使用 `firmware/src/ui/screen.cpp` 的固定像素槽位渲染。禁止改回依赖 `textWidth("0")` 的多段 `drawString()`。
-3. `Screen::tick()` 不允许调用 `Display::clear()` 或 `tft.fillScreen()`。只刷新发生变化的时间槽、日期、数据区或底部年龄。
-4. ESP8266 不保存 Beszel 账号、密码或 Token。只允许访问局域网 Bridge 的精简 JSON。
-5. Bridge 使用专用 Beszel `readonly` 用户，只监听局域网，不加入 Cloudflare Tunnel。
-6. 配置文件必须保持 `smalltv-beszel/1` schema；导入时拒绝旧 `glimmer` 备份。
-7. 不新增轮播、画廊、天气、额度、推送或第二显示页面，除非用户明确要求。
-8. 文件系统更新会清除设置。发布包必须保持“先固件、后文件系统”的说明。
-9. 不使用 `latest` 镜像标签。公网部署前检查仓库中无凭据。
+1. 正常屏幕只有一个：VT323-86 主时钟、DEV/LOAD/RAM/ICMP/TCP 五组统一尺寸方块和底部状态线。
+2. 时间使用 `VT323-86`；分钟变化时先清空整个时间矩形，再整行重画。禁止逐数字槽位清理。
+3. 所有状态方块统一尺寸，并分别在各自内容矩形内四边对齐；禁止只靠右堆叠。
+4. `Screen::tick()` 不允许调用 `Display::clear()` 或 `tft.fillScreen()`。只刷新时间矩形、五组方块区域或底部状态线。
+5. ESP8266 不保存 Beszel 账号、密码或 Token。只允许访问局域网 Bridge 的精简 JSON。
+6. Bridge 使用专用 Beszel `readonly` 用户，只监听局域网，不加入 Cloudflare Tunnel。
+7. 配置文件必须保持 `smalltv-beszel/1` schema；导入时拒绝旧 `glimmer` 备份。
+8. 不新增轮播、画廊、天气、额度、推送或第二显示页面，除非用户明确要求。
+9. 文件系统更新会清除设置。发布包必须保持“先固件、后文件系统”的说明。
+10. 不使用 `latest` 镜像标签。公网部署前检查仓库中无凭据。
 
 ## 验证
 

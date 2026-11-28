@@ -2,357 +2,352 @@
 #include "config.h"
 #include "display.h"
 #include "theme.h"
+#include <LittleFS.h>
 #include <time.h>
 #include <math.h>
 #include <string.h>
-#include <strings.h>
 
 namespace {
-constexpr uint8_t GLYPH_W = 5;
-constexpr uint8_t GLYPH_H = 7;
-constexpr uint8_t SCALE = 7;
-constexpr int PIXEL = GLYPH_W * SCALE;       // 35
-constexpr int CELL_W = 42;
-constexpr int CELL_H = 58;
-constexpr int CLOCK_Y = 22;
-constexpr int GLYPH_X_INSET = (CELL_W - PIXEL) / 2;
-constexpr int GLYPH_Y_INSET = (CELL_H - GLYPH_H * SCALE) / 2;
-
-constexpr int DIGIT_X[4] = {18, 61, 135, 178};
-constexpr int COLON_X = 116;
-constexpr int COLON_DOT_Y[2] = {CLOCK_Y + 14, CLOCK_Y + 35};
-constexpr int COLON_DOT = 7;
-
-// Five-pixel-wide, seven-row-high digits. Each row uses the low five bits.
-const uint8_t DIGITS[10][GLYPH_H] = {
-    {0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110}, // 0
-    {0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110}, // 1
-    {0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111}, // 2
-    {0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110}, // 3
-    {0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010}, // 4
-    {0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110}, // 5
-    {0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110}, // 6
-    {0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000}, // 7
-    {0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110}, // 8
-    {0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110}, // 9
-};
-const uint8_t DASH[GLYPH_H] = {0, 0, 0, 0b11111, 0, 0, 0};
+constexpr int TIME_X = 4;
+constexpr int TIME_Y = 4;
+constexpr int TIME_W = 232;
+constexpr int TIME_H = 68;
+constexpr int GROUP_X = 70;
+constexpr int GROUP_W = 160;
+constexpr int GROUP_H = 22;
+constexpr int DEV_Y = 76;
+constexpr int LOAD_Y = 104;
+constexpr int RAM_Y = 132;
+constexpr int ICMP_Y = 165;
+constexpr int TCP_Y = 196;
+constexpr uint8_t MAX_SQUARE = 19;
 
 int s_lastHour = -1;
 int s_lastMinute = -1;
-int s_lastYday = -1;
 bool s_lastTimeValid = false;
-bool s_lastWifi = false;
-bool s_lastFresh = false;
-int s_lastCount = -1;
-int s_lastCpu[2] = {-2, -2};
-int s_lastMem[2] = {-2, -2};
-int s_lastDisk[2] = {-2, -2};
-int s_lastTemp[2] = {-2, -2};
 uint32_t s_lastSnapshotStamp = 0;
-int s_lastAgeBucket = -1;
-int s_lastHostStatus[2] = {-1, -1};
-char s_lastName[2][24] = {{0}, {0}};
+bool s_lastFresh = false;
+bool s_lastWifi = false;
+uint8_t s_lastDeviceCount = 255;
+uint8_t s_lastIcmpCount = 255;
+uint8_t s_lastTcpCount = 255;
 
-void drawGlyph(int x, int y, const uint8_t rows[GLYPH_H], uint16_t color) {
-    for (int row = 0; row < GLYPH_H; ++row) {
-        const uint8_t bits = rows[row];
-        for (int col = 0; col < GLYPH_W; ++col) {
-            if (bits & (1 << (GLYPH_W - 1 - col))) {
-                tft.fillRect(x + col * SCALE, y + row * SCALE, SCALE, SCALE, color);
+uint16_t levelColor(uint8_t level) {
+    switch (level) {
+        case 0: return Theme::MINT;
+        case 1: return Theme::AMBER;
+        case 2: return Theme::CORAL;
+        default: return Theme::MUTED;
+    }
+}
+
+uint16_t deviceStatusColor(uint8_t level) {
+    if (level == 0) return Theme::MINT;
+    if (level == 1) return Theme::AMBER;
+    return Theme::MUTED;
+}
+
+uint16_t lossColor(int16_t loss) {
+    if (loss < 0) return Theme::MUTED;
+    if (loss > 2) return Theme::CORAL;
+    if (loss > 0) return Theme::AMBER;
+    return Theme::MINT;
+}
+
+uint16_t latencyColor(int16_t ms) {
+    if (ms < 0) return Theme::MUTED;
+    if (ms > 150) return Theme::CORAL;
+    if (ms > 80) return Theme::AMBER;
+    return Theme::MINT;
+}
+
+struct GridMetrics {
+    uint8_t rows;
+    uint8_t cols;
+    uint8_t size;
+};
+
+GridMetrics sharedGrid(uint8_t densest) {
+    GridMetrics best{1, 1, 1};
+    int bestScore = -1000;
+    const int maxRows = min<int>(densest, GROUP_H);
+    for (int rows = 1; rows <= maxRows; ++rows) {
+        const int cols = (densest + rows - 1) / rows;
+        const int size = min<int>(MAX_SQUARE,
+                         min<int>((GROUP_H - (rows - 1)) / rows,
+                                  (GROUP_W - (cols - 1)) / cols));
+        if (size < 1) continue;
+        const int score = size * 100 - rows;
+        if (score > bestScore) {
+            bestScore = score;
+            best.rows = rows;
+            best.cols = cols;
+            best.size = size;
+        }
+    }
+    return best;
+}
+
+GridMetrics gridForCount(uint8_t count, uint8_t size) {
+    if (count == 0) return {1, 1, size};
+    const int maxRows = max<int>(1, min<int>(count, GROUP_H / max<int>(1, size)));
+    for (int rows = 1; rows <= maxRows; ++rows) {
+        const int cols = (count + rows - 1) / rows;
+        const int width = cols * size + (cols - 1);
+        const int height = rows * size + (rows - 1);
+        if (width <= GROUP_W && height <= GROUP_H) return {(uint8_t)rows, (uint8_t)cols, size};
+    }
+    return {1, 1, size};
+}
+
+
+const uint8_t FALLBACK_DIGITS[10][7] = {
+    {0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110},
+    {0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110},
+    {0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111},
+    {0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110},
+    {0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010},
+    {0b11111, 0b10000, 0b10000, 0b11110, 0b00001, 0b00001, 0b11110},
+    {0b01110, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110},
+    {0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000},
+    {0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110},
+    {0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110}
+};
+
+void drawFallbackDigit(int digit, int x, int y, uint16_t color) {
+    if (digit < 0 || digit > 9) return;
+    for (int row = 0; row < 7; ++row) {
+        for (int col = 0; col < 5; ++col) {
+            if (FALLBACK_DIGITS[digit][row] & (1 << (4 - col))) {
+                tft.fillRect(x + col * 7, y + row * 7, 7, 7, color);
             }
         }
     }
 }
 
-void paintDigit(int slot, int digit, uint16_t color) {
-    if (slot < 0 || slot >= 4) return;
-    const int x = DIGIT_X[slot];
-    tft.fillRect(x, CLOCK_Y, CELL_W, CELL_H, Theme::BG);
-    if (digit >= 0 && digit <= 9) {
-        drawGlyph(x + GLYPH_X_INSET, CLOCK_Y + GLYPH_Y_INSET,
-                  DIGITS[digit], color);
-    } else {
-        drawGlyph(x + GLYPH_X_INSET, CLOCK_Y + GLYPH_Y_INSET,
-                  DASH, Theme::INK_DIM);
-    }
-}
-
-void paintColon() {
-    for (int i = 0; i < 2; ++i) {
-        tft.fillRect(COLON_X, COLON_DOT_Y[i], COLON_DOT, COLON_DOT, Theme::AMBER);
-    }
-}
-
-void paintTime(int hour, int minute, bool valid) {
-    const int digits[4] = {
-        valid ? hour / 10 : -1,
-        valid ? hour % 10 : -1,
-        valid ? minute / 10 : -1,
-        valid ? minute % 10 : -1
-    };
+void paintFallbackClock(int hour, int minute) {
+    const int digits[4] = {hour / 10, hour % 10, minute / 10, minute % 10};
+    const int xs[4] = {31, 76, 129, 174};
     for (int i = 0; i < 4; ++i) {
-        const uint16_t color = i < 2 ? Theme::INK : Theme::AMBER;
-        paintDigit(i, digits[i], color);
+        drawFallbackDigit(digits[i], xs[i], 16, i < 2 ? Theme::INK : Theme::AMBER);
     }
-    paintColon();
+    tft.fillRect(114, 29, 7, 7, Theme::CORAL);
+    tft.fillRect(114, 50, 7, 7, Theme::CORAL);
 }
 
-void formatDate(char* out, size_t size, const struct tm& tmv, bool valid) {
-    if (valid) {
-        strftime(out, size, "%Y-%m-%d %a", &tmv);
-    } else {
-        snprintf(out, size, "NTP SYNCING");
-    }
-}
-
-void paintDate(bool valid, const struct tm& tmv) {
-    char date[24];
-    formatDate(date, sizeof(date), tmv, valid);
-    tft.fillRect(0, 6, 145, 14, Theme::BG);
-    Display::useFont("DMMono-11");
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(Theme::INK_DIM, Theme::BG);
-    tft.drawString(date, 10, 7);
-}
-
-void paintLinkStatus(bool wifiConnected, bool fresh) {
-    const char* label = !wifiConnected ? "OFFLINE" : (fresh ? "LIVE" : "STALE");
-    const uint16_t dotColor = !wifiConnected ? Theme::CORAL : (fresh ? Theme::MINT : Theme::AMBER);
-    tft.fillRect(SCREEN_W - 86, 5, 80, 16, Theme::BG);
-    tft.fillCircle(SCREEN_W - 76, 12, 3, dotColor);
-    Display::useFont("Silkscreen-12");
-    tft.setTextDatum(TR_DATUM);
-    tft.setTextColor(dotColor, Theme::BG);
-    tft.drawString(label, SCREEN_W - 10, 6);
-}
-
-uint16_t metricColor(int value, bool temperature = false) {
-    if (value < 0) return Theme::MUTED;
-    if (temperature) {
-        if (value >= 70) return Theme::CORAL;
-        if (value >= 60) return Theme::AMBER;
-        return Theme::MINT;
-    }
-    if (value >= 85) return Theme::CORAL;
-    if (value >= 65) return Theme::AMBER;
-    return Theme::MINT;
-}
-
-bool hostUp(const BeszelHost& host) {
-    return strcasecmp(host.status, "up") == 0;
-}
-
-void paintHostHeader(int y, const BeszelHost* host, int ordinal) {
-    tft.fillRect(0, y, SCREEN_W, 16, Theme::BG);
-    Display::useFont("Silkscreen-12");
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(host ? Theme::SKY : Theme::MUTED, Theme::BG);
-    char label[28];
-    if (host && host->name[0]) {
-        snprintf(label, sizeof(label), "%d %.14s", ordinal, host->name);
-        tft.drawString(label, 10, y);
-        const bool up = hostUp(*host);
-        const uint16_t color = up ? Theme::MINT : Theme::CORAL;
-        tft.fillCircle(SCREEN_W - 34, y + 7, 3, color);
-        tft.setTextDatum(TR_DATUM);
-        tft.setTextColor(color, Theme::BG);
-        tft.drawString(up ? "UP" : "DOWN", SCREEN_W - 10, y);
-    } else {
-        snprintf(label, sizeof(label), "%d WAITING", ordinal);
-        tft.drawString(label, 10, y);
-    }
-}
-
-void printMetric(char* dst, size_t size, const char* key, int value, char suffix) {
-    if (value < 0) snprintf(dst, size, "%s --", key);
-    else snprintf(dst, size, "%s %d%c", key, value, suffix);
-}
-
-void paintHostValues(int y, const BeszelHost* host, bool showTemp) {
-    tft.fillRect(0, y, SCREEN_W, 28, Theme::BG);
-    if (!host) {
-        Display::useFont("DMMono-11");
+void paintClock(bool valid, int hour, int minute) {
+    tft.fillRect(TIME_X, TIME_Y, TIME_W, TIME_H, Theme::BG);
+    const bool hasVtFont = LittleFS.exists("/fonts/VT323-86.vlw");
+    if (hasVtFont) {
+        Display::useFont("VT323-86");
         tft.setTextDatum(TL_DATUM);
-        tft.setTextColor(Theme::MUTED, Theme::BG);
-        tft.drawString("CPU --   MEM --   DSK --", 10, y);
+    } else if (valid) {
+        // Migration fallback: firmware can be flashed before the new LittleFS.
+        paintFallbackClock(hour, minute);
+        return;
+    } else {
         return;
     }
 
-    char left[18], right[18];
-    printMetric(left, sizeof(left), "CPU", host->cpu, '%');
-    printMetric(right, sizeof(right), "MEM", host->mem, '%');
-    Display::useFont("DMMono-11");
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(metricColor(host->cpu), Theme::BG);
-    tft.drawString(left, 10, y);
-    tft.setTextColor(metricColor(host->mem), Theme::BG);
-    tft.drawString(right, 125, y);
+    if (!valid) {
+        const char* text = "--:--";
+        const int width = tft.textWidth(text);
+        tft.setTextColor(Theme::INK_DIM, Theme::BG);
+        tft.drawString(text, (SCREEN_W - width) / 2, 2);
+        return;
+    }
 
-    printMetric(left, sizeof(left), "DSK", host->disk, '%');
-    printMetric(right, sizeof(right), "TMP", showTemp ? host->temp : -1, 'C');
-    tft.setTextColor(metricColor(host->disk), Theme::BG);
-    tft.drawString(left, 10, y + 14);
-    tft.setTextColor(metricColor(host->temp, true), Theme::BG);
-    tft.drawString(right, 125, y + 14);
+    char hh[3], mm[3];
+    snprintf(hh, sizeof(hh), "%02d", hour);
+    snprintf(mm, sizeof(mm), "%02d", minute);
+    const int hw = tft.textWidth(hh);
+    const int cw = tft.textWidth(":");
+    const int mw = tft.textWidth(mm);
+    int x = (SCREEN_W - (hw + cw + mw)) / 2;
+    const int y = 2;
+
+    tft.setTextColor(Theme::INK, Theme::BG);
+    tft.drawString(hh, x, y);
+    x += hw;
+    tft.setTextColor(Theme::CORAL, Theme::BG);
+    tft.drawString(":", x, y);
+    x += cw;
+    tft.setTextColor(Theme::AMBER, Theme::BG);
+    tft.drawString(mm, x, y);
 }
 
-void paintData(const Settings& settings, const BeszelSnapshot& snapshot,
-               bool wifiConnected, uint32_t nowMs) {
-    tft.fillRect(0, 84, SCREEN_W, 156, Theme::BG);
-    Display::dotsDivider(10, 84, SCREEN_W - 20);
-
-    const BeszelHost* h0 = snapshot.count > 0 ? &snapshot.hosts[0] : nullptr;
-    const BeszelHost* h1 = snapshot.count > 1 ? &snapshot.hosts[1] : nullptr;
-    paintHostHeader(92, h0, 1);
-    paintHostValues(110, h0, settings.showTemperature);
-    Display::dotsDivider(10, 141, SCREEN_W - 20);
-    paintHostHeader(150, h1, 2);
-    paintHostValues(168, h1, settings.showTemperature);
-
-    Display::dotsDivider(10, 201, SCREEN_W - 20);
-    tft.fillRect(0, 208, SCREEN_W, 24, Theme::BG);
-    Display::useFont("DMMono-11");
+void paintLabel(const char* text, int y, uint16_t color) {
     tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(Theme::MUTED, Theme::BG);
+    tft.setTextColor(color, Theme::BG);
+    tft.drawString(text, 10, y);
+}
 
-    char left[28];
-    const bool fresh = snapshot.valid && snapshot.fresh && wifiConnected;
-    snprintf(left, sizeof(left), "BESZEL %s", fresh ? "SYNC" : "HOLD");
-    tft.drawString(left, 10, 211);
+void paintLabelsAndRules() {
+    Display::useFont("Silkscreen-12");
+    paintLabel("DEV", 80, Theme::INK);
+    paintLabel("LOAD", 108, Theme::INK_DIM);
+    paintLabel("RAM", 136, Theme::INK_DIM);
+    paintLabel("ICMP", 169, Theme::SKY);
+    paintLabel("TCP", 200, Theme::SKY);
 
-    char right[28];
-    if (snapshot.valid) {
-        const uint32_t age = (nowMs - snapshot.fetchedAtMs) / 1000UL;
-        snprintf(right, sizeof(right), "AGE %lus", (unsigned long)age);
-    } else {
-        snprintf(right, sizeof(right), "%.20s", snapshot.error[0] ? snapshot.error : "NO DATA");
+    for (int x = 10; x < 230; x += 5) {
+        tft.drawPixel(x, 72, Theme::LINE);
+        tft.drawPixel(x, 158, Theme::LINE);
     }
-    tft.setTextDatum(TR_DATUM);
-    tft.drawString(right, SCREEN_W - 10, 211);
+}
+
+void drawOneSquare(int x, int y, int size, uint16_t color) {
+    tft.fillRect(x, y, size, size, color);
+}
+
+void drawSplitSquare(int x, int y, int size, uint16_t topColor, uint16_t bottomColor) {
+    if (size < 3) {
+        drawOneSquare(x, y, size, topColor == Theme::MUTED ? bottomColor : topColor);
+        return;
+    }
+    const int topHeight = (size - 1) / 2;
+    const int bottomHeight = size - topHeight - 1;
+    tft.fillRect(x, y, size, topHeight, topColor);
+    tft.fillRect(x, y + topHeight, size, 1, Theme::BG);
+    tft.fillRect(x, y + topHeight + 1, size, bottomHeight, bottomColor);
+}
+
+void clearGroup(int y) {
+    tft.fillRect(GROUP_X, y, GROUP_W, GROUP_H, Theme::BG);
+}
+
+template <typename Paint>
+void drawDistributed(uint8_t count, int y, uint8_t size, Paint paintAt) {
+    clearGroup(y);
+    if (!count || !size) return;
+    const GridMetrics grid = gridForCount(count, size);
+    const int rows = grid.rows;
+    const int rowHeight = rows * size + (rows - 1);
+    const int top = y + (GROUP_H - rowHeight) / 2;
+    int remaining = count;
+
+    for (int row = 0; row < rows; ++row) {
+        const int rowsLeft = rows - row;
+        const int inRow = (remaining + rowsLeft - 1) / rowsLeft;
+        int yy = top;
+        if (rows > 1) yy = top + (int)lroundf((float)row * (rowHeight - size) / (rows - 1));
+        for (int col = 0; col < inRow; ++col) {
+            int xx = GROUP_X;
+            if (inRow > 1) {
+                xx = GROUP_X + (int)lroundf((float)col * (GROUP_W - size) / (inRow - 1));
+            } else {
+                xx = GROUP_X + (GROUP_W - size) / 2;
+            }
+            paintAt(xx, yy, size, remaining - 1);
+            remaining--;
+        }
+    }
+}
+
+void paintDeviceGroups(const BeszelSnapshot& snapshot) {
+    const uint8_t densest = max<uint8_t>(snapshot.deviceCount,
+                              max<uint8_t>(snapshot.icmpCount, snapshot.tcpCount));
+    const uint8_t size = sharedGrid(densest).size;
+
+    drawDistributed(snapshot.deviceCount, DEV_Y, size,
+        [&](int x, int y, int s, int index) {
+            const uint8_t level = snapshot.devices[index].status;
+            drawOneSquare(x, y, s, deviceStatusColor(level));
+        });
+
+    drawDistributed(snapshot.deviceCount, LOAD_Y, size,
+        [&](int x, int y, int s, int index) {
+            drawOneSquare(x, y, s, levelColor(snapshot.devices[index].load));
+        });
+
+    drawDistributed(snapshot.deviceCount, RAM_Y, size,
+        [&](int x, int y, int s, int index) {
+            drawOneSquare(x, y, s, levelColor(snapshot.devices[index].ram));
+        });
+
+    drawDistributed(snapshot.icmpCount, ICMP_Y, size,
+        [&](int x, int y, int s, int index) {
+            const BeszelNetworkPoint& p = snapshot.icmp[index];
+            drawSplitSquare(x, y, s, lossColor(p.loss), latencyColor(p.latency));
+        });
+
+    drawDistributed(snapshot.tcpCount, TCP_Y, size,
+        [&](int x, int y, int s, int index) {
+            const BeszelNetworkPoint& p = snapshot.tcp[index];
+            drawSplitSquare(x, y, s, lossColor(p.loss), latencyColor(p.latency));
+        });
+}
+
+void paintFooter(bool fresh, bool wifiConnected) {
+    tft.fillRect(10, 230, 220, 2, Theme::BG);
+    const uint16_t color = !wifiConnected ? Theme::MUTED
+                         : fresh ? Theme::MINT : Theme::AMBER;
+    tft.fillRect(10, 230, 220, 2, color);
 }
 
 void seedCache(const BeszelSnapshot& snapshot, bool wifiConnected) {
     s_lastSnapshotStamp = snapshot.fetchedAtMs;
     s_lastFresh = snapshot.fresh;
     s_lastWifi = wifiConnected;
-    s_lastCount = snapshot.count;
-    for (int i = 0; i < 2; ++i) {
-        const bool present = i < snapshot.count;
-        s_lastCpu[i] = present ? snapshot.hosts[i].cpu : -2;
-        s_lastMem[i] = present ? snapshot.hosts[i].mem : -2;
-        s_lastDisk[i] = present ? snapshot.hosts[i].disk : -2;
-        s_lastTemp[i] = present ? snapshot.hosts[i].temp : -2;
-        s_lastHostStatus[i] = present ? (hostUp(snapshot.hosts[i]) ? 1 : 0) : -1;
-        snprintf(s_lastName[i], sizeof(s_lastName[i]), "%s",
-                 present ? snapshot.hosts[i].name : "");
-    }
-    s_lastAgeBucket = -1;
+    s_lastDeviceCount = snapshot.deviceCount;
+    s_lastIcmpCount = snapshot.icmpCount;
+    s_lastTcpCount = snapshot.tcpCount;
 }
 } // namespace
 
 void Screen::invalidateData() {
     s_lastSnapshotStamp = 0;
-    s_lastCount = -1;
     s_lastFresh = false;
+    s_lastDeviceCount = 255;
+    s_lastIcmpCount = 255;
+    s_lastTcpCount = 255;
 }
 
-void Screen::draw(const Settings& settings, const BeszelSnapshot& snapshot,
-                  uint32_t nowMs, bool wifiConnected) {
+void Screen::draw(const Settings&, const BeszelSnapshot& snapshot,
+                  uint32_t, bool wifiConnected) {
     Display::clear();
-
     const time_t now = time(nullptr);
     const bool timeValid = now > 1000000000L;
     struct tm tmv{};
     if (timeValid) localtime_r(&now, &tmv);
 
-    paintDate(timeValid, tmv);
-    paintLinkStatus(wifiConnected, snapshot.valid && snapshot.fresh && wifiConnected);
-    paintTime(timeValid ? tmv.tm_hour : 0, timeValid ? tmv.tm_min : 0, timeValid);
-    paintData(settings, snapshot, wifiConnected, nowMs);
+    paintClock(timeValid, timeValid ? tmv.tm_hour : 0, timeValid ? tmv.tm_min : 0);
+    paintLabelsAndRules();
+    paintDeviceGroups(snapshot);
+    paintFooter(snapshot.valid && snapshot.fresh && wifiConnected, wifiConnected);
 
     s_lastHour = timeValid ? tmv.tm_hour : -1;
     s_lastMinute = timeValid ? tmv.tm_min : -1;
-    s_lastYday = timeValid ? tmv.tm_yday : -1;
     s_lastTimeValid = timeValid;
     seedCache(snapshot, wifiConnected);
 }
 
-void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
-                  uint32_t nowMs, bool wifiConnected) {
+void Screen::tick(const Settings&, const BeszelSnapshot& snapshot,
+                  uint32_t, bool wifiConnected) {
     const time_t now = time(nullptr);
     const bool timeValid = now > 1000000000L;
     struct tm tmv{};
     if (timeValid) localtime_r(&now, &tmv);
 
-    if (timeValid != s_lastTimeValid) {
-        paintDate(timeValid, tmv);
-        paintTime(timeValid ? tmv.tm_hour : 0, timeValid ? tmv.tm_min : 0, timeValid);
+    if (timeValid != s_lastTimeValid
+        || (timeValid && (tmv.tm_hour != s_lastHour || tmv.tm_min != s_lastMinute))) {
+        paintClock(timeValid, timeValid ? tmv.tm_hour : 0, timeValid ? tmv.tm_min : 0);
         s_lastTimeValid = timeValid;
         s_lastHour = timeValid ? tmv.tm_hour : -1;
         s_lastMinute = timeValid ? tmv.tm_min : -1;
-        s_lastYday = timeValid ? tmv.tm_yday : -1;
-    } else if (timeValid) {
-        if (tmv.tm_hour != s_lastHour || tmv.tm_min != s_lastMinute) {
-            const int next[4] = {tmv.tm_hour / 10, tmv.tm_hour % 10,
-                                 tmv.tm_min / 10, tmv.tm_min % 10};
-            const int prev[4] = {s_lastHour < 0 ? -1 : s_lastHour / 10,
-                                 s_lastHour < 0 ? -1 : s_lastHour % 10,
-                                 s_lastMinute < 0 ? -1 : s_lastMinute / 10,
-                                 s_lastMinute < 0 ? -1 : s_lastMinute % 10};
-            for (int i = 0; i < 4; ++i) {
-                if (next[i] != prev[i]) {
-                    paintDigit(i, next[i], i < 2 ? Theme::INK : Theme::AMBER);
-                }
-            }
-            s_lastHour = tmv.tm_hour;
-            s_lastMinute = tmv.tm_min;
-        }
-        if (tmv.tm_yday != s_lastYday) {
-            paintDate(true, tmv);
-            s_lastYday = tmv.tm_yday;
-        }
     }
 
-    bool repaintData = snapshot.fetchedAtMs != s_lastSnapshotStamp
-                    || snapshot.fresh != s_lastFresh
-                    || snapshot.count != s_lastCount
-                    || wifiConnected != s_lastWifi;
-
-    if (!repaintData) {
-        for (int i = 0; i < snapshot.count && i < 2; ++i) {
-            if (snapshot.hosts[i].cpu != s_lastCpu[i]
-             || snapshot.hosts[i].mem != s_lastMem[i]
-             || snapshot.hosts[i].disk != s_lastDisk[i]
-             || snapshot.hosts[i].temp != s_lastTemp[i]
-             || (hostUp(snapshot.hosts[i]) ? 1 : 0) != s_lastHostStatus[i]
-             || strcmp(snapshot.hosts[i].name, s_lastName[i]) != 0) {
-                repaintData = true;
-                break;
-            }
-        }
-    }
-
-    if (repaintData) {
-        paintLinkStatus(wifiConnected, snapshot.valid && snapshot.fresh && wifiConnected);
-        paintData(settings, snapshot, wifiConnected, nowMs);
+    const bool dataChanged = snapshot.fetchedAtMs != s_lastSnapshotStamp
+                          || snapshot.fresh != s_lastFresh
+                          || snapshot.deviceCount != s_lastDeviceCount
+                          || snapshot.icmpCount != s_lastIcmpCount
+                          || snapshot.tcpCount != s_lastTcpCount;
+    if (dataChanged) {
+        paintDeviceGroups(snapshot);
+        paintFooter(snapshot.valid && snapshot.fresh && wifiConnected, wifiConnected);
         seedCache(snapshot, wifiConnected);
-    } else {
-        const int ageBucket = snapshot.valid ? (int)((nowMs - snapshot.fetchedAtMs) / 1000UL) / 10 : -1;
-        if (ageBucket != s_lastAgeBucket) {
-            s_lastAgeBucket = ageBucket;
-            tft.fillRect(118, 208, SCREEN_W - 128, 14, Theme::BG);
-            Display::useFont("DMMono-11");
-            tft.setTextDatum(TR_DATUM);
-            tft.setTextColor(Theme::MUTED, Theme::BG);
-            char right[24];
-            if (snapshot.valid) {
-                const uint32_t age = (nowMs - snapshot.fetchedAtMs) / 1000UL;
-                snprintf(right, sizeof(right), "AGE %lus", (unsigned long)age);
-            } else {
-                snprintf(right, sizeof(right), "%.20s", snapshot.error[0] ? snapshot.error : "NO DATA");
-            }
-            tft.drawString(right, SCREEN_W - 10, 211);
-        }
+    } else if (wifiConnected != s_lastWifi) {
+        paintFooter(snapshot.valid && snapshot.fresh && wifiConnected, wifiConnected);
+        s_lastWifi = wifiConnected;
     }
 }

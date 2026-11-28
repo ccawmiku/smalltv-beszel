@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: smalltv-beszel-bridge:v1.0.0
+    image: smalltv-beszel-bridge:v1.1.0
     container_name: smalltv-beszel-bridge
     restart: unless-stopped
     ports:

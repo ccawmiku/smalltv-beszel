@@ -1,3 +1,5 @@
+@font-face { font-family: "VT323"; src: url("/fonts/VT323-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Silkscreen"; src: url("/fonts/Silkscreen-Regular.ttf") format("truetype"); font-display: swap; }
 :root {
   color-scheme: dark;
   --bg: #09080c;
@@ -30,12 +32,12 @@ h2 { font-size: 20px; }
 .pill.stale { border-color: var(--amber); color: var(--amber); }
 .pill.offline { border-color: var(--coral); color: var(--coral); }
 main { display: grid; gap: 20px; padding-bottom: 34px; }
-.hero { display: grid; grid-template-columns: 310px 1fr; gap: 18px; }
+.hero { display: grid; grid-template-columns: 430px 1fr; gap: 18px; }
 .preview-card, .status-card, section, fieldset {
   border: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 94%, transparent);
 }
 .preview-card { display: grid; place-items: center; padding: 22px; }
-#preview { width: 240px; height: 240px; image-rendering: pixelated; border: 1px solid #4b3a5b; }
+#preview { width: 384px; height: 384px; max-width: 100%; image-rendering: pixelated; border: 1px solid #4b3a5b; }
 .status-card, section { padding: 20px; }
 .status-card h2 { font-size: 38px; color: var(--amber); margin: 12px 0 18px; }
 dl { display: grid; grid-template-columns: 112px 1fr; gap: 7px 12px; margin: 0; }

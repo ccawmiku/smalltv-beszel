@@ -1,56 +1,35 @@
 # Bridge API contract
 
-## `GET /healthz`
-
-```json
-{"status":"ok"}
-```
-
-Health means the HTTP process is alive. A failed upstream refresh is reported by `fresh=false` on the snapshot endpoint.
+Schema 2 is the current device contract. Top-level `ts`, `fresh`, and `hosts` remain for v0.1 compatibility.
 
 ## `GET /v1/snapshot`
 
 ```json
 {
+  "schema": 2,
   "ts": 1790000000,
   "fresh": true,
-  "hosts": [
-    {
-      "id": "router",
-      "name": "iStoreOS",
-      "status": "up",
-      "cpu": 12,
-      "mem": 38,
-      "disk": 44,
-      "temp": 54,
-      "updated": 1789999990
-    }
-  ]
+  "devices": {
+    "total": 6,
+    "online": 6,
+    "warn": 0,
+    "offline": 0,
+    "items": [{"s": 0, "l": 1, "r": 1}]
+  },
+  "network": {
+    "icmp": [{"loss": 0.83, "latency": 45, "ok": true}],
+    "tcp": [{"loss": 1.61, "latency": 53, "ok": true}]
+  },
+  "hosts": []
 }
 ```
 
-Fields:
+- `s`: device color level `0` green, `1` yellow, `2` down, `3` unknown/paused.
+- `l`: maximum of CPU/MEM/DISK; `0 <60`, `1 60-79`, `2 >=80`, `3` unknown.
+- `r`: RAM level with the same thresholds.
+- `loss`: `loss1h` percent; `-1` if unavailable.
+- `latency`: rounded millisecond value from Beszel `res`; `-1` if unavailable.
+- `hosts`: legacy compatibility only, capped at two.
+- The response is capped at 8192 bytes and always has an explicit Content-Length.
 
-| Field | Type | Meaning |
-|---|---|---|
-| `ts` | integer | Bridge snapshot time, Unix seconds |
-| `fresh` | boolean | Current upstream refresh succeeded |
-| `hosts` | array | Systems shared with the readonly user |
-| `hosts[].id` | string | Beszel system ID |
-| `hosts[].name` | string | Beszel system name |
-| `hosts[].status` | string | Beszel status such as `up` |
-| `hosts[].cpu` | integer | CPU percentage, rounded; `-1` if unavailable |
-| `hosts[].mem` | integer | Memory percentage, rounded; `-1` if unavailable |
-| `hosts[].disk` | integer | Disk percentage, rounded; `-1` if unavailable |
-| `hosts[].temp` | integer | Dashboard temperature C, rounded; `-1` if unavailable |
-| `hosts[].updated` | integer | Beszel record update time, Unix seconds; `0` if unavailable |
-
-## Compatibility rules
-
-- Additive fields are allowed.
-- Existing field names and types must not change within firmware `v0.1.x`.
-- The Bridge returns at most the first two hosts, sorted by name, and caps ID/name/status lengths so the snapshot stays below 2048 bytes.
-- The firmware also reads at most the first two hosts.
-- The Bridge requests Beszel systems sorted by name; share exactly the two systems that should appear.
-- On upstream failure, the Bridge keeps the last host array and sets `fresh=false`.
-- Credentials and Bearer tokens must never appear in responses or logs.
+See `bridge/API.md` for parser and failure semantics.

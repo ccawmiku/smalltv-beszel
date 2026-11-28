@@ -1,27 +1,38 @@
 #pragma once
 #include <Arduino.h>
 
-static constexpr int BESZEL_MAX_HOSTS = 2;
+static constexpr int BESZEL_MAX_DEVICES = 30;
+static constexpr int BESZEL_MAX_NETWORK_ITEMS = 16;
 
-struct BeszelHost {
-    char id[16] = "";
-    char name[24] = "";
-    char status[10] = "";
-    int16_t cpu = -1;
-    int16_t mem = -1;
-    int16_t disk = -1;
-    int16_t temp = -1;
-    int64_t updated = 0;
+// Visual levels: 0=green, 1=yellow, 2=red/gray, 3=unknown.
+struct BeszelDeviceSquare {
+    uint8_t status = 3;  // green/yellow/gray
+    uint8_t load = 3;    // green/yellow/red
+    uint8_t ram = 3;     // green/yellow/red
+};
+
+struct BeszelNetworkPoint {
+    int16_t loss = -1;     // percent, -1 missing
+    int16_t latency = -1;  // milliseconds, -1 missing
 };
 
 struct BeszelSnapshot {
     bool valid = false;
     bool fresh = false;
-    uint8_t count = 0;
+    uint16_t totalDevices = 0;
+    uint16_t onlineDevices = 0;
+    uint16_t warnDevices = 0;
+    uint16_t offlineDevices = 0;
+    uint8_t deviceCount = 0;
+    BeszelDeviceSquare devices[BESZEL_MAX_DEVICES];
+    uint8_t icmpCount = 0;
+    uint8_t tcpCount = 0;
+    BeszelNetworkPoint icmp[BESZEL_MAX_NETWORK_ITEMS];
+    BeszelNetworkPoint tcp[BESZEL_MAX_NETWORK_ITEMS];
     int64_t bridgeTs = 0;
     uint32_t fetchedAtMs = 0;
+    uint8_t schema = 1;
     char error[40] = "not fetched";
-    BeszelHost hosts[BESZEL_MAX_HOSTS];
 };
 
 namespace Beszel {

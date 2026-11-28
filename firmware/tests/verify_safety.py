@@ -11,14 +11,15 @@ def read(path):
 
 
 screen = read('ui/screen.cpp')
-assert 'tft.fillRect(0, 6, 145, 14, Theme::BG);' in screen
-assert 'tft.fillRect(SCREEN_W - 86, 5, 80, 16, Theme::BG);' in screen
-assert 145 <= 240 - 86, 'date clear must not cover link status'
+assert 'tft.fillRect(TIME_X, TIME_Y, TIME_W, TIME_H, Theme::BG);' in screen
+assert 'Display::useFont("VT323-86")' in screen
+assert 'paintDeviceGroups(snapshot);' in screen
 
 beszel = read('data/beszel.cpp')
-assert 'if (f < 0) return -1;' in beszel
+assert 'if (!isfinite(f) || f < 0) return -1;' in beszel
 assert 'if (f < 0) f = 0;' not in beszel
-assert 'contentLength > 2048' in beszel
+assert 'contentLength > MAX_BRIDGE_BYTES' in beszel
+assert 'MAX_BRIDGE_BYTES = 8192' in beszel
 assert 'bridge size rejected' in beszel
 
 web = read('core/web.cpp')

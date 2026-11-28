@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,21 +17,37 @@ import (
 )
 
 const (
-	loginPath         = "/api/collections/users/auth-with-password"
-	systemsPath       = "/api/collections/systems/records?perPage=50&sort=name&fields=id,name,status,info,updated"
-	maxResponseBytes  = 4 << 20
-	maxHosts          = 2
-	maxSnapshotBytes  = 2048
+	loginPath   = "/api/collections/users/auth-with-password"
+	systemsPath = "/api/collections/systems/records?perPage=100&sort=name&fields=id,name,status,info,updated"
+	networkPath = "/api/collections/network_monitors/records?perPage=100&sort=protocol,target"
+
+	snapshotSchema   = 2
+	maxResponseBytes = 4 << 20
+	maxLegacyHosts   = 2
+	maxDevices       = 30
+	maxSnapshotBytes = 8192
+
 	maxHostIDRunes    = 15
 	maxHostNameRunes  = 23
 	maxHostStatusRune = 9
+
+	stateUp      = 0
+	stateWarn    = 1
+	stateDown    = 2
+	stateUnknown = 3
+
+	signalUnknown = 3
 )
 
 // Snapshot is the stable, read-only contract consumed by the display firmware.
+// hosts remains capped at two entries for backward compatibility with v0.1.0.
 type Snapshot struct {
-	TS    int64  `json:"ts"`
-	Fresh bool   `json:"fresh"`
-	Hosts []Host `json:"hosts"`
+	TS      int64          `json:"ts"`
+	Fresh   bool           `json:"fresh"`
+	Hosts   []Host         `json:"hosts"`
+	Schema  int            `json:"schema"`
+	Devices DevicesSummary `json:"devices"`
+	Network NetworkSummary `json:"network"`
 }
 
 // Host is a display-friendly projection of a Beszel system record.
@@ -45,6 +62,32 @@ type Host struct {
 	Updated int64  `json:"updated"`
 }
 
+type DevicesSummary struct {
+	Total   int            `json:"total"`
+	Online  int            `json:"online"`
+	Warn    int            `json:"warn"`
+	Offline int            `json:"offline"`
+	Items   []DeviceSignal `json:"items"`
+}
+
+// DeviceSignal contains only the compact values required by the new screen.
+type DeviceSignal struct {
+	State int `json:"s"`
+	Load  int `json:"l"`
+	RAM   int `json:"r"`
+}
+
+type NetworkSummary struct {
+	ICMP []NetworkSignal `json:"icmp"`
+	TCP  []NetworkSignal `json:"tcp"`
+}
+
+type NetworkSignal struct {
+	Loss    float64 `json:"loss"`
+	Latency int     `json:"latency"`
+	OK      bool    `json:"ok"`
+}
+
 type apiSystemRecord struct {
 	ID      json.RawMessage `json:"id"`
 	Name    json.RawMessage `json:"name"`
@@ -55,6 +98,18 @@ type apiSystemRecord struct {
 
 type systemsResponse struct {
 	Items []apiSystemRecord `json:"items"`
+}
+
+type apiNetworkMonitorRecord struct {
+	Enabled  json.RawMessage `json:"enabled"`
+	Protocol json.RawMessage `json:"protocol"`
+	Target   json.RawMessage `json:"target"`
+	Res      json.RawMessage `json:"res"`
+	Loss1h   json.RawMessage `json:"loss1h"`
+}
+
+type networkResponse struct {
+	Items []apiNetworkMonitorRecord `json:"items"`
 }
 
 // Bridge authenticates to Beszel, keeps a small in-memory cache, and serves the
@@ -156,25 +211,67 @@ func (b *Bridge) getSnapshot(ctx context.Context) Snapshot {
 		return b.snapshot
 	}
 
-	hosts, err := b.fetchSystems(ctx)
-	result := Snapshot{
-		TS:    now.Unix(),
-		Fresh: err == nil,
-		Hosts: hosts,
-	}
-	if err != nil {
-		if b.hasCached {
-			result.Hosts = b.snapshot.Hosts
-		}
-	}
-	if result.Hosts == nil {
-		result.Hosts = make([]Host, 0)
+	hosts, network, err := b.fetchSnapshotData(ctx)
+	result := newEmptySnapshot(now.Unix(), err == nil)
+	if err == nil {
+		result.Hosts = legacyHosts(hosts)
+		result.Devices = summarizeDevices(hosts)
+		result.Network = network
+	} else if b.hasCached {
+		result = b.snapshot
+		result.TS = now.Unix()
+		result.Fresh = false
+		result.Schema = snapshotSchema
+		ensureSnapshotSlices(&result)
 	}
 
 	b.snapshot = result
 	b.cachedAt = now
 	b.hasCached = true
 	return result
+}
+
+func newEmptySnapshot(ts int64, fresh bool) Snapshot {
+	return Snapshot{
+		TS:     ts,
+		Fresh:  fresh,
+		Hosts:  make([]Host, 0),
+		Schema: snapshotSchema,
+		Devices: DevicesSummary{
+			Items: make([]DeviceSignal, 0),
+		},
+		Network: NetworkSummary{
+			ICMP: make([]NetworkSignal, 0),
+			TCP:  make([]NetworkSignal, 0),
+		},
+	}
+}
+
+func ensureSnapshotSlices(snapshot *Snapshot) {
+	if snapshot.Hosts == nil {
+		snapshot.Hosts = make([]Host, 0)
+	}
+	if snapshot.Devices.Items == nil {
+		snapshot.Devices.Items = make([]DeviceSignal, 0)
+	}
+	if snapshot.Network.ICMP == nil {
+		snapshot.Network.ICMP = make([]NetworkSignal, 0)
+	}
+	if snapshot.Network.TCP == nil {
+		snapshot.Network.TCP = make([]NetworkSignal, 0)
+	}
+}
+
+func (b *Bridge) fetchSnapshotData(ctx context.Context) ([]Host, NetworkSummary, error) {
+	hosts, err := b.fetchSystems(ctx)
+	if err != nil {
+		return nil, NetworkSummary{}, err
+	}
+	network, err := b.fetchNetworkMonitors(ctx)
+	if err != nil {
+		return nil, NetworkSummary{}, err
+	}
+	return hosts, network, nil
 }
 
 func (b *Bridge) login(ctx context.Context) error {
@@ -221,29 +318,29 @@ func (b *Bridge) login(ctx context.Context) error {
 	return nil
 }
 
-func (b *Bridge) fetchSystems(ctx context.Context) ([]Host, error) {
+func (b *Bridge) fetchAuthorized(ctx context.Context, path, label string) ([]byte, error) {
 	for attempt := 0; attempt < 2; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cfg.BeszelURL+systemsPath, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cfg.BeszelURL+path, nil)
 		if err != nil {
-			return nil, fmt.Errorf("create systems request: %w", err)
+			return nil, fmt.Errorf("create %s request: %w", label, err)
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Authorization", "Bearer "+b.token)
 
 		resp, err := b.client.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("systems request failed: %w", err)
+			return nil, fmt.Errorf("%s request failed: %w", label, err)
 		}
 
 		body, readErr := readLimited(resp.Body)
 		resp.Body.Close()
 		if readErr != nil {
-			return nil, fmt.Errorf("read systems response: %w", readErr)
+			return nil, fmt.Errorf("read %s response: %w", label, readErr)
 		}
 
 		if resp.StatusCode == http.StatusUnauthorized {
 			if attempt == 1 {
-				return nil, errors.New("systems API remained unauthorized after one re-login")
+				return nil, fmt.Errorf("%s API remained unauthorized after one re-login", label)
 			}
 			if err := b.login(ctx); err != nil {
 				return nil, fmt.Errorf("re-login failed: %w", err)
@@ -251,17 +348,28 @@ func (b *Bridge) fetchSystems(ctx context.Context) ([]Host, error) {
 			continue
 		}
 		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-			return nil, fmt.Errorf("systems API returned HTTP %d", resp.StatusCode)
+			return nil, fmt.Errorf("%s API returned HTTP %d", label, resp.StatusCode)
 		}
-
-		hosts, err := parseSystems(body)
-		if err != nil {
-			return nil, err
-		}
-		return hosts, nil
+		return body, nil
 	}
 
-	return nil, errors.New("systems request retry loop exhausted")
+	return nil, fmt.Errorf("%s request retry loop exhausted", label)
+}
+
+func (b *Bridge) fetchSystems(ctx context.Context) ([]Host, error) {
+	body, err := b.fetchAuthorized(ctx, systemsPath, "systems")
+	if err != nil {
+		return nil, err
+	}
+	return parseSystems(body)
+}
+
+func (b *Bridge) fetchNetworkMonitors(ctx context.Context) (NetworkSummary, error) {
+	body, err := b.fetchAuthorized(ctx, networkPath, "network monitors")
+	if err != nil {
+		return NetworkSummary{}, err
+	}
+	return parseNetworkMonitors(body)
 }
 
 func readLimited(r io.Reader) ([]byte, error) {
@@ -274,9 +382,9 @@ func parseSystems(body []byte) ([]Host, error) {
 		return nil, fmt.Errorf("decode systems response: %w", err)
 	}
 
-	hosts := make([]Host, 0, minInt(len(payload.Items), maxHosts))
+	hosts := make([]Host, 0, minInt(len(payload.Items), maxDevices))
 	for _, item := range payload.Items {
-		if len(hosts) >= maxHosts {
+		if len(hosts) >= maxDevices {
 			break
 		}
 		info := decodeInfo(item.Info)
@@ -292,6 +400,169 @@ func parseSystems(body []byte) ([]Host, error) {
 		})
 	}
 	return hosts, nil
+}
+
+func parseNetworkMonitors(body []byte) (NetworkSummary, error) {
+	var payload networkResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return NetworkSummary{}, fmt.Errorf("decode network monitors response: %w", err)
+	}
+
+	summary := NetworkSummary{
+		ICMP: make([]NetworkSignal, 0),
+		TCP:  make([]NetworkSignal, 0),
+	}
+	for _, item := range payload.Items {
+		protocol := strings.ToLower(strings.TrimSpace(textValue(item.Protocol)))
+		if protocol != "icmp" && protocol != "tcp" {
+			continue
+		}
+
+		loss, lossOK := numberValue(item.Loss1h)
+		if !lossOK {
+			loss = -1
+		}
+
+		latency := -1
+		res, resOK := numberValue(item.Res)
+		if resOK {
+			latency = int(math.Round(res / 1000))
+		}
+
+		// Beszel treats a record with neither a response nor packet loss as having no result yet.
+		available := (resOK && res > 0) || (lossOK && loss > 0)
+		signal := NetworkSignal{
+			Loss:    loss,
+			Latency: latency,
+			OK:      boolValue(item.Enabled) && available,
+		}
+		if protocol == "icmp" {
+			summary.ICMP = append(summary.ICMP, signal)
+		} else {
+			summary.TCP = append(summary.TCP, signal)
+		}
+	}
+	return summary, nil
+}
+
+func legacyHosts(hosts []Host) []Host {
+	limit := minInt(len(hosts), maxLegacyHosts)
+	out := make([]Host, limit)
+	copy(out, hosts[:limit])
+	return out
+}
+
+func summarizeDevices(hosts []Host) DevicesSummary {
+	ordered := append([]Host(nil), hosts...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		left, right := ordered[i], ordered[j]
+		leftState, rightState := stateCode(left.Status), stateCode(right.Status)
+		leftPriority, rightPriority := statePriority(leftState), statePriority(rightState)
+		if leftPriority != rightPriority {
+			return leftPriority < rightPriority
+		}
+
+		leftLoad, rightLoad := thresholdSignal(loadValue(left)), thresholdSignal(loadValue(right))
+		if severity(leftLoad) != severity(rightLoad) {
+			return severity(leftLoad) > severity(rightLoad)
+		}
+
+		leftRAM, rightRAM := thresholdSignal(left.Mem), thresholdSignal(right.Mem)
+		if severity(leftRAM) != severity(rightRAM) {
+			return severity(leftRAM) > severity(rightRAM)
+		}
+
+		leftName, rightName := strings.ToLower(left.Name), strings.ToLower(right.Name)
+		if leftName != rightName {
+			return leftName < rightName
+		}
+		return left.Name < right.Name
+	})
+
+	summary := DevicesSummary{
+		Total: len(ordered),
+		Items: make([]DeviceSignal, 0, len(ordered)),
+	}
+	for _, host := range ordered {
+		state := stateCode(host.Status)
+		switch state {
+		case stateUp:
+			summary.Online++
+		case stateWarn:
+			summary.Warn++
+		default:
+			summary.Offline++
+		}
+		summary.Items = append(summary.Items, DeviceSignal{
+			State: state,
+			Load:  thresholdSignal(loadValue(host)),
+			RAM:   thresholdSignal(host.Mem),
+		})
+	}
+	return summary
+}
+
+func stateCode(status string) int {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "up", "online":
+		return stateUp
+	case "warn", "warning", "degraded":
+		return stateWarn
+	case "down", "offline":
+		return stateDown
+	default:
+		return stateUnknown
+	}
+}
+
+func statePriority(state int) int {
+	switch state {
+	case stateDown:
+		return 0
+	case stateUnknown:
+		return 1
+	case stateWarn:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func loadValue(host Host) int {
+	maxValue := -1
+	for _, value := range []int{host.CPU, host.Mem, host.Disk} {
+		if value >= 0 && value > maxValue {
+			maxValue = value
+		}
+	}
+	return maxValue
+}
+
+func thresholdSignal(value int) int {
+	if value < 0 {
+		return signalUnknown
+	}
+	switch {
+	case value < 60:
+		return 0
+	case value < 80:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func severity(signal int) int {
+	switch signal {
+	case 2:
+		return 3
+	case 1:
+		return 2
+	case 0:
+		return 1
+	default:
+		return 0
+	}
 }
 
 func minInt(a, b int) int {
@@ -333,26 +604,64 @@ func decodeInfo(raw json.RawMessage) map[string]json.RawMessage {
 
 func metricValue(info map[string]json.RawMessage, key string) int {
 	raw, ok := info[key]
-	if !ok || isNull(raw) {
+	if !ok {
 		return -1
+	}
+	value, ok := numberValue(raw)
+	if !ok {
+		return -1
+	}
+	return int(math.Round(value))
+}
+
+func numberValue(raw json.RawMessage) (float64, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0, false
 	}
 
 	var value float64
-	if err := json.Unmarshal(raw, &value); err != nil {
+	if err := json.Unmarshal(trimmed, &value); err != nil {
 		var encoded string
-		if err := json.Unmarshal(raw, &encoded); err != nil {
-			return -1
+		if err := json.Unmarshal(trimmed, &encoded); err != nil {
+			return 0, false
 		}
 		parsed, err := strconv.ParseFloat(strings.TrimSpace(encoded), 64)
 		if err != nil {
-			return -1
+			return 0, false
 		}
 		value = parsed
 	}
 	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return -1
+		return 0, false
 	}
-	return int(math.Round(value))
+	return value, true
+}
+
+func boolValue(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+
+	var value bool
+	if err := json.Unmarshal(trimmed, &value); err == nil {
+		return value
+	}
+	var encoded string
+	if err := json.Unmarshal(trimmed, &encoded); err == nil {
+		switch strings.ToLower(strings.TrimSpace(encoded)) {
+		case "1", "true", "yes", "on":
+			return true
+		default:
+			return false
+		}
+	}
+	var number float64
+	if err := json.Unmarshal(trimmed, &number); err == nil {
+		return number != 0
+	}
+	return false
 }
 
 func textValue(raw json.RawMessage) string {
