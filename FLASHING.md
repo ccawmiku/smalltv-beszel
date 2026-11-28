@@ -17,9 +17,9 @@
 
 1. 打开设备当前 IP 的 `/update`。
 2. 先上传 `firmware.bin`。
-3. 等设备完成重启；本次从旧固件迁移时，设备可能暂时进入旧配网模式。
-4. 重新访问设备地址，上传 `littlefs.bin`。
-5. 文件系统更新会清除配置。设备随后启动 `smalltv-beszel-XXXX` 热点，屏幕会显示 WPA2 密码；连接后打开 `http://192.168.4.1/`。
+3. 等设备完成重启。本次从旧固件迁移时，旧配置没有新 schema，设备会直接进入 WPA2 配网热点 `smalltv-beszel-XXXX`。
+4. 用屏幕显示的密码连接该热点，打开 `http://192.168.4.1/`，用户名 `admin`，然后上传 `littlefs.bin`。
+5. 文件系统更新会清除配置。设备再次启动同一个 `smalltv-beszel-XXXX` 热点，屏幕显示 WPA2 密码。
 6. 浏览器认证用户名为 `admin`，密码与屏幕显示的配网密码相同；登录后填写 2.4 GHz WiFi、Bridge 地址、时区和亮度，保存并重启。
 7. 设备回到家庭网络后，使用设备 IP 或 `http://smalltv-beszel.local/`。
 
@@ -37,7 +37,7 @@ curl --fail -u 'admin:DEVICE_PASSWORD' -F 'filesystem=@littlefs.bin' http://192.
 
 ## 备份
 
-旧 `glimmer` 备份不能导入新固件。首次从旧固件刷入时，固件只借用旧配置中的 WiFi SSID/密码以保持网页可达，其他旧字段全部忽略；随后文件系统更新会清除旧配置。新固件只使用 `smalltv-beszel/1` schema。
+旧 `glimmer` 配置和备份不会被新固件读取。首次从旧固件刷入后设备进入 WPA2 配网热点，后续文件系统和设置在热点内完成。新固件只接受 `smalltv-beszel/1` schema。
 
 ## 串口恢复
 

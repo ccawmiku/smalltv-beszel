@@ -28,16 +28,11 @@ Settings Storage::load() {
     if (err || !doc.is<JsonObject>()) return s;
 
     const char* schema = doc["schema"] | "";
-    if (schema[0] != 0 && strcmp(schema, "smalltv-beszel/1") != 0) {
-        // A foreign schema is never partially imported.
-        return s;
-    }
-    if (schema[0] == 0) {
-        // One-time migration path: keep only Wi-Fi credentials so the
-        // firmware-first flash can still reach the web UI for the LittleFS
-        // update. Do not import any old glow/account/page settings.
-        s.wifiSSID = doc["wifi_ssid"] | "";
-        s.wifiPass = doc["wifi_pass"] | "";
+    if (strcmp(schema, "smalltv-beszel/1") != 0) {
+        // Old glimmer configurations are never imported. After the firmware-
+        // first OTA the device starts its WPA2 setup AP, allowing the matching
+        // LittleFS image and new settings to be uploaded without trusting any
+        // stale fields from another project.
         return s;
     }
 

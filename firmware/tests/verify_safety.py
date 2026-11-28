@@ -29,9 +29,8 @@ for route in ('/api/state', '/api/settings', '/api/export', '/api/import', '/api
 assert 'Never stream the raw config file' in web
 
 storage = read('core/storage.cpp')
-assert 'schema[0] == 0' in storage
-assert 'One-time migration path' in storage
 assert 'strcmp(schema, "smalltv-beszel/1") != 0' in storage
+assert 'Old glimmer configurations are never imported' in storage
 
 main = read('main.cpp')
 assert 'WiFi.softAP(mainSetupApSsid(), mainDevicePassword());' in main
