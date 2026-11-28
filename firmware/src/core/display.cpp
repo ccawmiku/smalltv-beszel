@@ -123,8 +123,6 @@ static char s_splashLine[40]   = "";
 static char s_connectSsid[40]  = "";
 static int  s_connectAttemptMin = -1;
 static int  s_connectLitDot    = -1;
-static int  s_otaChrome        = false;
-static int  s_otaLastPct       = -1;
 
 void Display::resetSystemScreens() {
     s_splashChrome      = false;
@@ -132,8 +130,6 @@ void Display::resetSystemScreens() {
     s_connectSsid[0]    = 0;
     s_connectAttemptMin = -1;
     s_connectLitDot     = -1;
-    s_otaChrome         = false;
-    s_otaLastPct        = -1;
 }
 
 void Display::drawSplash(const char* line) {
@@ -266,47 +262,6 @@ void Display::drawError(const char* title, const char* msg) {
     Display::useFont("DMMono-11");
     tft.setTextColor(Theme::MUTED, Theme::BG);
     tft.drawString(msg, SCREEN_W/2, 135);
-}
-
-void Display::drawOtaProgress(uint8_t pct) {
-    // File-system uploads close LittleFS before writing. Never load a VLW font
-    // from this callback: use only the built-in TFT font and primitives.
-    if (!s_otaChrome) {
-        releaseFont();
-        clear();
-        drawLogo(SCREEN_W/2 - 8, 30, Theme::AMBER);
-        tft.setTextDatum(MC_DATUM);
-        tft.setTextFont(1);
-        tft.setTextSize(2);
-        tft.setTextColor(Theme::INK, Theme::BG);
-        tft.drawString("SMALLTV", SCREEN_W/2, 58);
-        tft.setTextColor(Theme::CORAL, Theme::BG);
-        tft.drawString("UPDATING", SCREEN_W/2, 82);
-        tft.setTextSize(1);
-        tft.setTextColor(Theme::MUTED, Theme::BG);
-        tft.drawString("do not unplug", SCREEN_W/2, 178);
-        tft.drawString("v" FW_VERSION, SCREEN_W/2, 200);
-        s_otaChrome = true;
-        s_otaLastPct = -1;
-    }
-    if ((int)pct == s_otaLastPct) return;
-
-    char buf[6]; snprintf(buf, sizeof(buf), "%u%%", (unsigned)pct);
-    tft.fillRect(SCREEN_W/2 - 32, 100, 64, 32, Theme::BG);
-    tft.setTextFont(4);
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(Theme::CORAL, Theme::BG);
-    tft.drawString(buf, SCREEN_W/2, 112);
-    tft.setTextFont(1);
-
-    int barX = 12, barY = 148, barW = SCREEN_W - 24, barH = 12;
-    tft.drawRect(barX, barY, barW, barH, Theme::LINE);
-    int fillW = ((barW - 2) * pct) / 100;
-    tft.fillRect(barX + 1, barY + 1, fillW, barH - 2, Theme::CORAL);
-    if (fillW < barW - 2)
-        tft.fillRect(barX + 1 + fillW, barY + 1, (barW - 2) - fillW, barH - 2, Theme::PANEL);
-
-    s_otaLastPct = pct;
 }
 
 // ── Design-system primitives (v0.8) ─────────────────────────────────────────

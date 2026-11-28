@@ -247,9 +247,8 @@ void Web::begin(Settings& settings) {
         server.send_P(200, "text/html; charset=utf-8", RECOVERY_PAGE);
     });
     updater.setup(&server, "/update", WEB_USER, mainDevicePassword());
-    Update.onProgress([](size_t current, size_t total) {
-        if (total) Display::drawOtaProgress((uint8_t)(current * 100UL / total));
-    });
+    // ESP8266HTTPUpdateServer writes via Update.write(); its progress callback is
+    // not guaranteed to fire. Keep OTA UI independent from upload timing.
 
     server.on("/api/state", HTTP_GET, handleState);
     server.on("/api/settings", HTTP_GET, handleGetSettings);
