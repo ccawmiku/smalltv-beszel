@@ -1,0 +1,203 @@
+#include <Arduino.h>
+#include <ESP8266WiFi.h>
+#include <ESP8266mDNS.h>
+#include <time.h>
+
+#include "config.h"
+#include "runtime.h"
+#include "storage.h"
+#include "display.h"
+#include "web.h"
+#include "beszel.h"
+#include "screen.h"
+
+static Settings g_settings;
+static BeszelSnapshot g_snapshot;
+static bool g_apMode = false;
+static bool g_settingsDirty = false;
+static bool g_refreshRequested = true;
+static uint32_t g_lastRefreshMs = 0;
+
+bool mainApMode() { return g_apMode; }
+bool mainWifiConnected() {
+    return WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0U);
+}
+String mainIpAddress() {
+    return g_apMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+}
+uint32_t mainUptimeSeconds() { return millis() / 1000UL; }
+uint32_t mainLastRefreshMs() { return g_lastRefreshMs; }
+int mainLastBridgeHttp() { return Beszel::lastHttpStatus(); }
+const BeszelSnapshot* mainBeszelSnapshot() { return &g_snapshot; }
+void mainTriggerRefresh() { g_refreshRequested = true; }
+void mainSettingsChanged() {
+    g_settingsDirty = true;
+    g_refreshRequested = true;
+}
+
+void mainApplyTimezone(int16_t tzMinutes) {
+    const int posixMinutes = -tzMinutes;
+    char tz[20];
+    snprintf(tz, sizeof(tz), "UTC%c%d:%02d",
+             posixMinutes < 0 ? '-' : '+',
+             abs(posixMinutes) / 60, abs(posixMinutes) % 60);
+    setenv("TZ", tz, 1);
+    tzset();
+}
+
+static bool tryConnect() {
+    if (g_settings.wifiSSID.isEmpty()) return false;
+
+    constexpr int ATTEMPTS = 3;
+    constexpr int ATTEMPT_TICKS = 120;
+    for (int attempt = 1; attempt <= ATTEMPTS; ++attempt) {
+        WiFi.persistent(false);
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+        delay(150);
+        WiFi.mode(WIFI_STA);
+        WiFi.setSleepMode(WIFI_NONE_SLEEP);
+        WiFi.setOutputPower(20.5);
+        WiFi.setAutoReconnect(true);
+        WiFi.hostname(MDNS_HOSTNAME);
+        delay(100);
+
+        Serial.printf("[wifi] attempt %d/%d: %s\n", attempt, ATTEMPTS, g_settings.wifiSSID.c_str());
+        WiFi.begin(g_settings.wifiSSID.c_str(), g_settings.wifiPass.c_str());
+        for (int i = 0; i < ATTEMPT_TICKS; ++i) {
+            if (WiFi.status() == WL_CONNECTED) {
+                Serial.printf("[wifi] connected ip=%s rssi=%d\n",
+                              WiFi.localIP().toString().c_str(), WiFi.RSSI());
+                return true;
+            }
+            Display::drawConnecting(g_settings.wifiSSID.c_str(), i + (attempt - 1) * ATTEMPT_TICKS);
+            delay(500);
+        }
+        delay(1500);
+    }
+    return false;
+}
+
+static void startApMode() {
+    g_apMode = true;
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(SETUP_AP_SSID);
+    Display::drawSetupMode(SETUP_AP_SSID, WiFi.softAPIP().toString().c_str());
+}
+
+static void fetchBeszel() {
+    g_refreshRequested = false;
+    g_lastRefreshMs = millis();
+
+    BeszelSnapshot next;
+    const bool ok = Beszel::fetch(g_settings.bridgeUrl, next);
+    if (ok) {
+        g_snapshot = next;
+        Serial.printf("[beszel] ok hosts=%u http=%d\n", g_snapshot.count, mainLastBridgeHttp());
+    } else if (g_snapshot.valid) {
+        g_snapshot.fresh = false;
+        strncpy(g_snapshot.error, next.error, sizeof(g_snapshot.error) - 1);
+        g_snapshot.error[sizeof(g_snapshot.error) - 1] = 0;
+        Serial.printf("[beszel] stale http=%d err=%s\n", mainLastBridgeHttp(), g_snapshot.error);
+    } else {
+        next.fetchedAtMs = millis();
+        g_snapshot = next;
+        Serial.printf("[beszel] failed http=%d err=%s\n", mainLastBridgeHttp(), g_snapshot.error);
+    }
+}
+
+static void drawSingleScreen() {
+    Display::resetSystemScreens();
+    Screen::draw(g_settings, g_snapshot, millis(), mainWifiConnected());
+}
+
+void setup() {
+    Serial.begin(115200);
+    Serial.println(F("\n=== SmallTV Beszel v" FW_VERSION " ==="));
+
+    Display::begin();
+    Display::drawSplash("booting");
+    delay(300);
+
+    Storage::begin();
+    g_settings = Storage::load();
+    Display::setBrightness(g_settings.brightness);
+    Display::setInvert(g_settings.invertDisplay);
+
+    Display::drawSplash("connecting wifi");
+    if (!tryConnect()) {
+        startApMode();
+    } else {
+        MDNS.begin(MDNS_HOSTNAME);
+        Display::drawSplash("syncing time");
+        mainApplyTimezone(g_settings.tzMinutes);
+        configTime(0, 0, "ntp.aliyun.com", "ntp.tencent.com", "pool.ntp.org");
+        for (int i = 0; i < 20 && time(nullptr) < 1000000000L; ++i) delay(250);
+    }
+
+    Web::begin(g_settings);
+
+    if (!g_apMode) {
+        Display::drawSplash("fetching beszel");
+        fetchBeszel();
+        drawSingleScreen();
+    }
+}
+
+void loop() {
+    Web::loop();
+    if (!g_apMode) MDNS.update();
+
+    const uint32_t now = millis();
+
+    static uint32_t lastWifiCheck = 0;
+    static uint32_t wifiRetrySince = 0;
+    if (!g_apMode && now - lastWifiCheck >= 10000) {
+        lastWifiCheck = now;
+        if (!mainWifiConnected()) {
+            if (wifiRetrySince == 0) {
+                wifiRetrySince = now;
+            } else if (now - wifiRetrySince >= 30000) {
+                WiFi.persistent(false);
+                WiFi.disconnect(true);
+                WiFi.mode(WIFI_OFF);
+                delay(100);
+                WiFi.mode(WIFI_STA);
+                WiFi.setSleepMode(WIFI_NONE_SLEEP);
+                WiFi.setAutoReconnect(true);
+                WiFi.hostname(MDNS_HOSTNAME);
+                WiFi.begin(g_settings.wifiSSID.c_str(), g_settings.wifiPass.c_str());
+                wifiRetrySince = now;
+            }
+        } else {
+            wifiRetrySince = 0;
+        }
+    }
+
+    if (!g_apMode && mainWifiConnected()
+        && (g_refreshRequested || now - g_lastRefreshMs >= (uint32_t)g_settings.refreshSec * 1000UL)) {
+        fetchBeszel();
+    }
+
+    static uint32_t lastNtpRetry = 0;
+    if (!g_apMode && time(nullptr) < 1000000000L && now - lastNtpRetry >= 10000) {
+        lastNtpRetry = now;
+        configTime(0, 0, "ntp.aliyun.com", "ntp.tencent.com", "pool.ntp.org");
+    }
+
+    if (!g_apMode && g_settingsDirty) {
+        g_settingsDirty = false;
+        mainApplyTimezone(g_settings.tzMinutes);
+        Display::setInvert(g_settings.invertDisplay);
+        Display::setBrightness(g_settings.brightness);
+        drawSingleScreen();
+    }
+
+    static uint32_t lastTick = 0;
+    if (!g_apMode && now - lastTick >= 1000) {
+        lastTick = now;
+        Screen::tick(g_settings, g_snapshot, now, mainWifiConnected());
+    }
+
+    delay(10);
+}

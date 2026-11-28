@@ -1,0 +1,84 @@
+# SmallTV Beszel
+
+GeekMagic SmallTV-Ultra 的单屏时钟与 Beszel 监控固件。项目从零建立，只保留一屏，不包含画廊、额度、天气、轮播或多页面。
+
+```text
+2026-11-28 WED                 ● LIVE
+         20:48
+
+1 ROUTER                       UP
+CPU 12%   MEM 38%
+DSK 44%   TMP 54C
+────────────────────────────────
+2 NAS                          UP
+CPU  8%   MEM 42%
+DSK 61%   TMP 43C
+────────────────────────────────
+BESZEL SYNC             AGE 12s
+```
+
+## 组成
+
+- `firmware/`：ESP8266 固件、中文设置网页、像素时钟和数据区。
+- `bridge/`：部署在路由器的局域网只读 Beszel Bridge。
+- `tools/package.py`：生成 OTA、LittleFS、串口合并镜像与校验包。
+- `docs/`：架构、API 契约和运维说明。
+
+数据路径：
+
+```text
+SmallTV ESP8266 --HTTP LAN--> Beszel Bridge:8092 --PocketBase auth--> Beszel Hub:8090
+```
+
+电视只保存 Bridge URL，不保存 Beszel 账号或 Token。Bridge 使用专用 `readonly` 用户并只监听局域网。
+
+## 时间渲染
+
+时间不使用 `drawString()` 动态计算数字宽度。四个数字是固定像素槽位，冒号也是独立槽位；分钟变化时只清理发生变化的 42×58 区域。这套实现专门避免旧版 `VT323-86` 三段式绘制造成的数字残留和叠层。
+
+## 构建
+
+```bash
+python -m pip install platformio
+cd firmware
+python -m platformio run -e nodemcuv2
+python -m platformio run -e nodemcuv2 -t buildfs
+cd ..
+python tools/package.py
+```
+
+产物在 `dist/`。
+
+## 验证
+
+```bash
+python firmware/tests/verify_clock.py
+cd bridge
+go test ./...
+```
+
+固件构建成功不代表已经在实机验证。刷写和网络行为必须单独测试。
+
+## 刷写
+
+阅读 [FLASHING.md](FLASHING.md)。必须按顺序：
+
+1. `firmware.bin`
+2. 等设备重启
+3. `littlefs.bin`
+
+文件系统更新会清除设置。不要上传 `flash-all.bin` 到网页，它只用于串口。
+
+## Beszel Bridge
+
+见 [bridge/README.md](bridge/README.md)。默认地址：
+
+```text
+http://192.168.1.1:8092/v1/snapshot
+```
+
+Bridge 不加入 Cloudflare Tunnel，不暴露到公网。
+
+## 许可与来源
+
+项目采用 MIT 许可。SmallTV 的硬件适配、启动页、OTA 和基础显示经验来自 [Avinava/glimmer](https://github.com/Avinava/glimmer) 与 `ccawmiku/glimmer` 的历史版本；授权与来源见 [NOTICE.md](NOTICE.md)。

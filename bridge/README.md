@@ -1,0 +1,121 @@
+# SmallTV Beszel Bridge
+
+面向 SmallTV 的局域网只读 Beszel 桥。Go 服务登录 Beszel/PocketBase，读取系统列表，把界面需要的指标整理成稳定 JSON，并只在内存中缓存。
+
+## 特性
+
+- Go 1.23，标准库实现，无第三方依赖。
+- 启动时登录 Beszel；只有 `/healthz` 和 `/v1/snapshot` 两个路由。
+- 内存缓存，默认 20 秒；上游失败时保留最后一份主机数据并返回 `fresh=false`。
+- systems API 返回 401 时只重新登录一次并重试一次。
+- 凭据只用于上游登录和内存中的 Bearer token，不写入日志或响应。
+- Docker 运行时非 root、只读根文件系统、无额外 capabilities。
+
+## 接口
+
+### GET /healthz
+
+    {"status":"ok"}
+
+### GET /v1/snapshot
+
+    {
+      "ts": 1790000000,
+      "fresh": true,
+      "hosts": [
+        {
+          "id": "abc123",
+          "name": "router",
+          "status": "up",
+          "cpu": 12,
+          "mem": 34,
+          "disk": 51,
+          "temp": -1,
+          "updated": 1789999990
+        }
+      ]
+    }
+
+字段约定：
+
+- `ts` 为 Bridge 生成快照时的秒级 Unix 时间；`updated` 为上游更新时间换算后的秒级 Unix 时间。
+- `cpu`、`mem`、`disk`、`temp` 分别来自 `info.cpu`、`info.mp`、`info.dp`、`info.dt`，四舍五入取整。
+- 指标缺失、为 null 或无法解析时输出 `-1`，不要当成 0% 使用。
+- `fresh=false` 表示本次刷新失败，但 `hosts` 仍可能是上一份有效数据。
+- `ts` 和 `updated` 是秒级整数，兼容当前 SmallTV 固件的解析器。
+
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `BESZEL_URL` | 无 | Beszel 根地址，例如 `http://192.168.1.1:8090`，不能带账号密码。 |
+| `BESZEL_IDENTITY` | 无 | Beszel 登录邮箱/身份。 |
+| `BESZEL_PASSWORD` | 无 | Beszel 只读用户的密码。 |
+| `LISTEN_ADDR` | `:8092` | Bridge 监听地址。容器内默认监听所有网卡，宿主机只发布到 LAN IP。 |
+| `CACHE_TTL` | `20s` | 快照缓存时间，必须是正的 Go duration 字符串。 |
+
+## 在 Beszel 中创建只读用户并共享系统
+
+建议使用最小权限，不要把管理员账号交给 Bridge。
+
+1. 在 Beszel 管理界面打开用户管理，新建一个用户，角色选择 `readonly`。
+2. 为这个只读用户设置独立密码，并保存到 Bridge 的 `.env` 中，不要提交到 Git。
+3. 在 Beszel 中编辑需要显示的每个系统，把该只读用户加入系统的共享用户列表。只共享当前屏幕需要的系统。
+4. 如果明确需要让所有登录用户读取全部系统，可在 Beszel hub 设置 `SHARE_ALL_SYSTEMS=true` 并重启 hub。该设置会扩大所有已登录用户的读取范围，优先使用上面的逐系统共享。
+5. 用只读用户登录 Beszel 后确认系统列表可见；不可见时，Bridge 的 systems API 也会返回空列表或权限错误。
+
+## 部署到 iStoreOS 路由器
+
+假设当前目录已经复制到路由器，例如 `/opt/smalltv-beszel/bridge`：
+
+1. 从示例文件创建本地私密配置：
+
+       cp .env.example .env
+       chmod 600 .env
+
+2. 编辑 `.env`，至少填写 `BESZEL_URL`、`BESZEL_IDENTITY`、`BESZEL_PASSWORD`。不要把 `.env` 提交到仓库。
+3. 构建并启动：
+
+       docker compose up -d --build
+
+   compose 会把监听端口固定绑定到 `192.168.1.1:8092`，不会绑定到 `0.0.0.0`。`restart: unless-stopped`、只读根文件系统和容器健康检查已配置。
+4. 查看状态：
+
+       docker compose ps
+       docker compose logs --tail=50
+
+5. 如修改代码或配置，重新构建：
+
+       docker compose up -d --build
+
+## 验证
+
+在路由器或同一局域网内的机器上执行：
+
+    curl -fsS http://192.168.1.1:8092/healthz
+    curl -fsS http://192.168.1.1:8092/v1/snapshot
+
+检查：
+
+- `/healthz` 返回 200 和 `{"status":"ok"}`。
+- `/v1/snapshot` 中 `hosts` 包含 Beszel 中已共享的系统。
+- 首次请求后 20 秒内重复请求应命中缓存；按默认 TTL，不应每次都访问 Beszel。
+- 停止 Beszel 至少 20 秒后再请求，应看到 `fresh=false`，但先前的主机数据仍在。
+- 响应中不应出现 Beszel 密码或 token。
+
+## 局域网安全边界
+
+Bridge 本身不再做用户认证，因此只能用于可信局域网：
+
+- compose 只把端口发布到 `192.168.1.1`，不要改成 `0.0.0.0` 或直接接入公网 Tunnel。
+- 如路由器有多个 LAN 接口，继续在防火墙层限制到 `8092` 的来源地址。
+- 不要把 Bridge 的临时 token、Beszel 密码、`.env` 内容写入日志、工单或仓库。
+
+## 构建验证
+
+在 Go 1.23 环境执行：
+
+    gofmt -w *.go
+    go test ./...
+
+Docker 镜像标签固定为 `smalltv-beszel-bridge:v1.0.0`，构建阶段使用 `golang:1.23.4-alpine3.20`，不使用浮动标签。

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#09080c">
+  <title>SmallTV Beszel</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <p class="eyebrow">SMALLTV / BESZEL</p>
+      <h1>单屏时钟与监控</h1>
+    </div>
+    <span id="link" class="pill">连接中</span>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="preview-card">
+        <canvas id="preview" width="240" height="240" aria-label="240x240 屏幕预览"></canvas>
+      </div>
+      <div class="status-card">
+        <p class="eyebrow">CURRENT STATE</p>
+        <h2 id="clock-label">--:--</h2>
+        <dl id="state"></dl>
+        <div class="actions">
+          <button id="refresh" type="button">立即刷新</button>
+          <button id="reboot" type="button" class="quiet">重启设备</button>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head title-row">
+        <div><p class="eyebrow">SETTINGS</p><h2>设备设置</h2></div>
+        <span class="muted">保存网络设置后设备会重启</span>
+      </div>
+      <form id="settings">
+        <fieldset>
+          <legend>网络</legend>
+          <label>WiFi 名称<input name="wifiSSID" autocomplete="off" required></label>
+          <label>WiFi 密码<input name="wifiPass" type="password" autocomplete="new-password" placeholder="留空或 *** 表示不修改"></label>
+          <label>Beszel Bridge 地址<input name="bridgeUrl" type="url" required placeholder="http://192.168.1.1:8092/v1/snapshot"></label>
+          <p class="hint">只使用局域网 HTTP 地址。Beszel 账号密码保存于路由器 Bridge，不进入电视固件。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>屏幕</legend>
+          <label>亮度<input name="brightness" type="range" min="5" max="100" step="1"><output id="brightnessOut"></output></label>
+          <label>时区偏移（分钟）<input name="tzMinutes" type="number" min="-720" max="840" step="15" required></label>
+          <label>Beszel 刷新间隔（秒）<input name="refreshSec" type="number" min="10" max="600" required></label>
+          <div class="checks">
+            <label><input name="invertDisplay" type="checkbox"> 屏幕反色</label>
+            <label><input name="showTemperature" type="checkbox"> 显示温度</label>
+          </div>
+        </fieldset>
+
+        <div class="save-row">
+          <span id="message" role="status"></span>
+          <button type="submit">保存设置</button>
+        </div>
+      </form>
+    </section>
+
+    <section>
+      <div class="section-head"><div><p class="eyebrow">MAINTENANCE</p><h2>备份与更新</h2></div></div>
+      <div class="maintenance">
+        <a href="/api/export">导出设置备份</a>
+        <label class="file-button">导入设置备份<input id="import" type="file" accept=".json,application/json"></label>
+        <a href="/update">固件与文件系统更新</a>
+      </div>
+      <p class="warning">文件系统更新会清除设备设置。请先导出备份；刷写时先固件，后文件系统，两者必须来自同一次构建。</p>
+    </section>
+  </main>
+  <footer>SmallTV-Ultra · ESP8266 · 240×240 · 单屏固件</footer>
+  <script src="/js/app.js"></script>
+</body>
+</html>

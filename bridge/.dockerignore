@@ -1,0 +1,9 @@
+.env
+*.secret
+.git
+.gitignore
+*_test.go
+README.md
+compose.yaml
+src
+test

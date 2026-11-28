@@ -1,0 +1,11 @@
+.pio/
+firmware/.pio/
+dist/
+build.log
+bridge/smalltv-beszel-bridge
+bridge/bin/
+node_modules/
+*.log
+.env
+.env.*
+!.env.example

@@ -1,0 +1,59 @@
+# SmallTV Beszel 刷写说明
+
+目标设备：GeekMagic SmallTV-Ultra，ESP8266，4 MB 闪存，240×240 ST7789。其他型号不能据此保证兼容。
+
+## 包内文件
+
+| 文件 | 用途 | 地址或上传字段 |
+|---|---|---|
+| `firmware.bin` | 固件 | 网页字段 `firmware`；串口地址 `0x0` |
+| `littlefs.bin` | 字体和中文网页 | 网页字段 `filesystem`；串口地址 `0x300000` |
+| `flash-all.bin` | 串口合并镜像 | 仅串口，地址 `0x0`；不要上传网页 |
+| `SHA256SUMS` | 文件校验 | 上传前核对 |
+
+文件系统镜像长度应为 `0xFA000` 字节，对应 `0x300000` 到 `0x3FA000`。
+
+## 网页刷写顺序
+
+1. 打开设备当前 IP 的 `/update`。
+2. 先上传 `firmware.bin`。
+3. 等设备完成重启；本次从旧固件迁移时，设备可能暂时进入旧配网模式。
+4. 重新访问设备地址，上传 `littlefs.bin`。
+5. 文件系统更新会清除配置。设备随后启动 `smalltv-beszel-setup` 热点，连接后打开 `http://192.168.4.1/`。
+6. 填写 2.4 GHz WiFi、Bridge 地址、时区和亮度，保存并重启。
+7. 设备回到家庭网络后，使用设备 IP 或 `http://smalltv-beszel.local/`。
+
+**先固件，后文件系统。** 两个文件必须来自同一次构建。
+
+命令行示例：
+
+```bash
+curl --fail -F 'firmware=@firmware.bin' http://192.168.1.30/update
+# 等待重启
+curl --fail -F 'filesystem=@littlefs.bin' http://192.168.1.30/update
+```
+
+如果设备已进入配网热点，将地址改为 `192.168.4.1`。
+
+## 备份
+
+旧 `glimmer` 的配置结构不能导入新固件。首次迁移只备份留档，不自动恢复。新固件使用 `smalltv-beszel/1` 配置 schema，网页会拒绝导入不兼容备份。
+
+## 串口恢复
+
+SmallTV-Ultra 自带 USB-C 接口只供电，串口必须通过 UART 接线。使用 3.3 V 电平，TX/RX 交叉，GND 共地，GPIO0 上电接地进入下载模式。
+
+```bash
+python -m pip install esptool
+python -m esptool --chip esp8266 --port COM5 --baud 460800 \
+  write-flash --flash-size 4MB 0x0 flash-all.bin
+```
+
+刷写完成后断开 GPIO0 与地，重新上电。
+
+## 失败处理
+
+- 网页更新后无法启动：用串口写 `flash-all.bin`。
+- 文件系统缺失或网页无法加载：重新上传 `littlefs.bin`。
+- 设备能启动但 Bridge 离线：先检查 WiFi，再检查 `/api/state`，最后检查 Bridge `/healthz`。
+- 时间显示 `NTP SYNCING`：检查 Internet/NTP；只要 Bridge 可用，设备也会使用 Bridge 时间兜底。

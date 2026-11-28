@@ -1,0 +1,30 @@
+services:
+  bridge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: smalltv-beszel-bridge:v1.0.0
+    container_name: smalltv-beszel-bridge
+    restart: unless-stopped
+    ports:
+      - "192.168.1.1:8092:8092"
+    environment:
+      BESZEL_URL: "${BESZEL_URL:?set BESZEL_URL in bridge/.env}"
+      BESZEL_IDENTITY: "${BESZEL_IDENTITY:?set BESZEL_IDENTITY in bridge/.env}"
+      BESZEL_PASSWORD: "${BESZEL_PASSWORD:?set BESZEL_PASSWORD in bridge/.env}"
+      LISTEN_ADDR: "${LISTEN_ADDR:-:8092}"
+      CACHE_TTL: "${CACHE_TTL:-20s}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8092/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
