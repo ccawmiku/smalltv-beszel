@@ -32,6 +32,8 @@ SmallTV ESP8266 --HTTP LAN--> Beszel Bridge:8092 --PocketBase auth--> Beszel Hub
 
 电视只保存 Bridge URL，不保存 Beszel 账号或 Token。Bridge 使用专用 `readonly` 用户并只监听局域网。
 
+设备网页、OTA 和配网热点都启用认证：用户名固定为 `admin`，密码由设备工厂 MAC 生成并显示在配网屏幕。不要把该密码或设置备份提交到仓库。
+
 ## 时间渲染
 
 时间不使用 `drawString()` 动态计算数字宽度。四个数字是固定像素槽位，冒号也是独立槽位；分钟变化时只清理发生变化的 42×58 区域。这套实现专门避免旧版 `VT323-86` 三段式绘制造成的数字残留和叠层。

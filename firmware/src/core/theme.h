@@ -26,6 +26,4 @@ namespace Theme {
     constexpr uint16_t SKY      = 0x55BF;  // #54B6FF  Weather
     constexpr uint16_t LILAC    = 0xC43F;  // #C385FF  Codex
     constexpr uint16_t BLUE     = 0x3C1E;  // #3B82F6  Antigravity
-    // Theme color for a named channel — used by the channel indicator strip.
-    uint16_t channelColor(const char* name);
 }

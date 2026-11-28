@@ -4,6 +4,7 @@
 #include <ESP8266WiFi.h>
 #include <time.h>
 #include <math.h>
+#include <memory>
 
 static int s_lastHttp = 0;
 
@@ -11,7 +12,7 @@ static int16_t roundPct(JsonVariant value) {
     if (value.isNull()) return -1;
     float f = value.as<float>();
     if (!isfinite(f)) return -1;
-    if (f < 0) f = 0;
+    if (f < 0) return -1;
     if (f > 999) f = 999;
     return (int16_t)lroundf(f);
 }
@@ -56,9 +57,42 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
         return false;
     }
 
-    JsonDocument doc;
-    const DeserializationError err = deserializeJson(doc, http.getStream());
+    const int contentLength = http.getSize();
+    if (contentLength <= 0 || contentLength > 2048) {
+        http.end();
+        copyTruncated(out.error, sizeof(out.error), "bridge size rejected");
+        return false;
+    }
+
+    std::unique_ptr<char[]> payload(new char[contentLength + 1]);
+    if (!payload) {
+        http.end();
+        copyTruncated(out.error, sizeof(out.error), "bridge oom");
+        return false;
+    }
+    WiFiClient& stream = http.getStream();
+    size_t received = 0;
+    const uint32_t deadline = millis() + 4500;
+    while (received < (size_t)contentLength && millis() < deadline) {
+        const int available = stream.available();
+        if (available <= 0) {
+            delay(1);
+            continue;
+        }
+        const size_t want = min<size_t>((size_t)available, (size_t)contentLength - received);
+        const int n = stream.readBytes(payload.get() + received, want);
+        if (n <= 0) break;
+        received += (size_t)n;
+    }
     http.end();
+    if (received != (size_t)contentLength) {
+        copyTruncated(out.error, sizeof(out.error), "bridge short body");
+        return false;
+    }
+    payload[contentLength] = 0;
+
+    JsonDocument doc;
+    const DeserializationError err = deserializeJson(doc, payload.get(), (size_t)contentLength);
     if (err) {
         copyTruncated(out.error, sizeof(out.error), "bad bridge json");
         return false;

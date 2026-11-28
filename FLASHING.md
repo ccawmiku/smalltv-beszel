@@ -19,8 +19,8 @@
 2. 先上传 `firmware.bin`。
 3. 等设备完成重启；本次从旧固件迁移时，设备可能暂时进入旧配网模式。
 4. 重新访问设备地址，上传 `littlefs.bin`。
-5. 文件系统更新会清除配置。设备随后启动 `smalltv-beszel-setup` 热点，连接后打开 `http://192.168.4.1/`。
-6. 填写 2.4 GHz WiFi、Bridge 地址、时区和亮度，保存并重启。
+5. 文件系统更新会清除配置。设备随后启动 `smalltv-beszel-XXXX` 热点，屏幕会显示 WPA2 密码；连接后打开 `http://192.168.4.1/`。
+6. 浏览器认证用户名为 `admin`，密码与屏幕显示的配网密码相同；登录后填写 2.4 GHz WiFi、Bridge 地址、时区和亮度，保存并重启。
 7. 设备回到家庭网络后，使用设备 IP 或 `http://smalltv-beszel.local/`。
 
 **先固件，后文件系统。** 两个文件必须来自同一次构建。
@@ -28,16 +28,16 @@
 命令行示例：
 
 ```bash
-curl --fail -F 'firmware=@firmware.bin' http://192.168.1.30/update
+curl --fail -u 'admin:DEVICE_PASSWORD' -F 'firmware=@firmware.bin' http://192.168.1.30/update
 # 等待重启
-curl --fail -F 'filesystem=@littlefs.bin' http://192.168.1.30/update
+curl --fail -u 'admin:DEVICE_PASSWORD' -F 'filesystem=@littlefs.bin' http://192.168.1.30/update
 ```
 
 如果设备已进入配网热点，将地址改为 `192.168.4.1`。
 
 ## 备份
 
-旧 `glimmer` 的配置结构不能导入新固件。首次迁移只备份留档，不自动恢复。新固件使用 `smalltv-beszel/1` 配置 schema，网页会拒绝导入不兼容备份。
+旧 `glimmer` 备份不能导入新固件。首次从旧固件刷入时，固件只借用旧配置中的 WiFi SSID/密码以保持网页可达，其他旧字段全部忽略；随后文件系统更新会清除旧配置。新固件只使用 `smalltv-beszel/1` schema。
 
 ## 串口恢复
 

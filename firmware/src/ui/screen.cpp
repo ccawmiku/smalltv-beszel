@@ -109,7 +109,7 @@ void formatDate(char* out, size_t size, const struct tm& tmv, bool valid) {
 void paintDate(bool valid, const struct tm& tmv) {
     char date[24];
     formatDate(date, sizeof(date), tmv, valid);
-    tft.fillRect(0, 6, SCREEN_W, 14, Theme::BG);
+    tft.fillRect(0, 6, 145, 14, Theme::BG);
     Display::useFont("DMMono-11");
     tft.setTextDatum(TL_DATUM);
     tft.setTextColor(Theme::INK_DIM, Theme::BG);

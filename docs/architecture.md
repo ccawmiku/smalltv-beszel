@@ -51,6 +51,7 @@ No time slot overlaps the colon or another digit cell.
 
 - The Bridge binds to `192.168.1.1:8092`, not `0.0.0.0`.
 - It is not routed through Cloudflare Tunnel or Access.
+- The device web UI, OTA endpoint and WPA2 setup AP use Basic/WPA authentication. Username is `admin`; password is derived from the factory MAC and shown on the setup screen.
 - The Beszel identity must have role `readonly` and only the required systems shared.
 - The Bridge `.env` stays on the router with mode `0600`.
 - Device exports contain Wi-Fi credentials; treat backups as secrets.

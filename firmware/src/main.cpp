@@ -17,6 +17,8 @@ static bool g_apMode = false;
 static bool g_settingsDirty = false;
 static bool g_refreshRequested = true;
 static uint32_t g_lastRefreshMs = 0;
+static char g_devicePassword[24] = "";
+static char g_setupSsid[32] = "";
 
 bool mainApMode() { return g_apMode; }
 bool mainWifiConnected() {
@@ -27,12 +29,24 @@ String mainIpAddress() {
 }
 uint32_t mainUptimeSeconds() { return millis() / 1000UL; }
 uint32_t mainLastRefreshMs() { return g_lastRefreshMs; }
+const char* mainDevicePassword() { return g_devicePassword; }
+const char* mainSetupApSsid() { return g_setupSsid; }
 int mainLastBridgeHttp() { return Beszel::lastHttpStatus(); }
 const BeszelSnapshot* mainBeszelSnapshot() { return &g_snapshot; }
 void mainTriggerRefresh() { g_refreshRequested = true; }
 void mainSettingsChanged() {
     g_settingsDirty = true;
     g_refreshRequested = true;
+}
+
+static void initDeviceIdentity() {
+    uint8_t mac[6] = {0};
+    WiFi.macAddress(mac);
+    snprintf(g_devicePassword, sizeof(g_devicePassword),
+             "stv-%02x%02x%02x%02x%02x%02x",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    snprintf(g_setupSsid, sizeof(g_setupSsid),
+             "smalltv-beszel-%02x%02x", mac[4], mac[5]);
 }
 
 void mainApplyTimezone(int16_t tzMinutes) {
@@ -81,8 +95,8 @@ static bool tryConnect() {
 static void startApMode() {
     g_apMode = true;
     WiFi.mode(WIFI_AP);
-    WiFi.softAP(SETUP_AP_SSID);
-    Display::drawSetupMode(SETUP_AP_SSID, WiFi.softAPIP().toString().c_str());
+    WiFi.softAP(mainSetupApSsid(), mainDevicePassword());
+    Display::drawSetupMode(mainSetupApSsid(), WiFi.softAPIP().toString().c_str(), mainDevicePassword());
 }
 
 static void fetchBeszel() {
@@ -114,6 +128,8 @@ static void drawSingleScreen() {
 void setup() {
     Serial.begin(115200);
     Serial.println(F("\n=== SmallTV Beszel v" FW_VERSION " ==="));
+
+    initDeviceIdentity();
 
     Display::begin();
     Display::drawSplash("booting");

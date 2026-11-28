@@ -125,11 +125,17 @@ func (b *Bridge) handleHealth(w http.ResponseWriter, _ *http.Request) {
 
 func (b *Bridge) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	snapshot := b.getSnapshot(r.Context())
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(snapshot); err != nil {
+	body, err := json.Marshal(snapshot)
+	if err != nil {
+		http.Error(w, "snapshot encoding failed", http.StatusInternalServerError)
 		return
 	}
+	body = append(body, '\n')
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 func (b *Bridge) getSnapshot(ctx context.Context) Snapshot {

@@ -11,6 +11,13 @@
 static ESP8266WebServer server(80);
 static ESP8266HTTPUpdateServer updater;
 static Settings* pSettings = nullptr;
+static constexpr const char* WEB_USER = "admin";
+
+static bool requireAuth() {
+    if (server.authenticate(WEB_USER, mainDevicePassword())) return true;
+    server.requestAuthentication(BASIC_AUTH, "SmallTV Beszel");
+    return false;
+}
 
 static void sendJson(JsonDocument& doc) {
     String out;
@@ -39,13 +46,14 @@ static void settingsDoc(JsonDocument& doc, const Settings& s, bool masked) {
 }
 
 static void handleState() {
+    if (!requireAuth()) return;
     JsonDocument doc;
     const BeszelSnapshot* snapshot = mainBeszelSnapshot();
     doc["fw"] = FW_VERSION;
     doc["mode"] = mainApMode() ? "ap" : "station";
     doc["wifi"] = mainWifiConnected() ? "connected" : (mainApMode() ? "ap" : "disconnected");
     doc["ip"] = mainIpAddress();
-    doc["ssid"] = mainApMode() ? String(SETUP_AP_SSID) : WiFi.SSID();
+    doc["ssid"] = mainApMode() ? String(mainSetupApSsid()) : WiFi.SSID();
     doc["rssi"] = WiFi.RSSI();
     doc["uptime_s"] = mainUptimeSeconds();
     doc["heap"] = ESP.getFreeHeap();
@@ -74,6 +82,7 @@ static void handleState() {
 }
 
 static void handleGetSettings() {
+    if (!requireAuth()) return;
     JsonDocument doc;
     settingsDoc(doc, *pSettings, true);
     sendJson(doc);
@@ -88,6 +97,7 @@ static void applyString(JsonDocument& doc, const char* key, String& target, bool
 }
 
 static void handlePostSettings() {
+    if (!requireAuth()) return;
     JsonDocument doc;
     const DeserializationError err = deserializeJson(doc, server.arg("plain"));
     if (err || !doc.is<JsonObject>()) {
@@ -131,22 +141,30 @@ static void handlePostSettings() {
 }
 
 static void handleExport() {
-    if (!LittleFS.exists("/config.json") && !Storage::save(*pSettings)) {
-        sendError(500, "无法导出设置");
-        return;
-    }
-    File file = LittleFS.open("/config.json", "r");
-    if (!file) {
-        sendError(500, "无法读取设置");
-        return;
-    }
+    if (!requireAuth()) return;
+
+    // Never stream the raw config file: it may contain stale fields from an old
+    // project. Export only the current normalized schema and current values.
+    JsonDocument doc;
+    doc["schema"] = "smalltv-beszel/1";
+    doc["wifi_ssid"] = pSettings->wifiSSID;
+    doc["wifi_pass"] = pSettings->wifiPass;
+    doc["bridge_url"] = pSettings->bridgeUrl;
+    doc["refresh_sec"] = pSettings->refreshSec;
+    doc["brightness"] = pSettings->brightness;
+    doc["tz_minutes"] = pSettings->tzMinutes;
+    doc["invert_display"] = pSettings->invertDisplay;
+    doc["show_temperature"] = pSettings->showTemperature;
+
+    String out;
+    serializeJson(doc, out);
     server.sendHeader("Content-Disposition", "attachment; filename=smalltv-beszel-config.json");
     server.sendHeader("Cache-Control", "no-store");
-    server.streamFile(file, "application/json");
-    file.close();
+    server.send(200, "application/json; charset=utf-8", out);
 }
 
 static void handleImport() {
+    if (!requireAuth()) return;
     JsonDocument doc;
     if (deserializeJson(doc, server.arg("plain")) || !doc.is<JsonObject>()
         || !doc["schema"].is<const char*>()
@@ -177,6 +195,7 @@ static void handleImport() {
 }
 
 static void handleReboot() {
+    if (!requireAuth()) return;
     JsonDocument reply;
     reply["ok"] = true;
     reply["restart"] = true;
@@ -224,9 +243,10 @@ void Web::begin(Settings& settings) {
     pSettings = &settings;
 
     server.on("/update", HTTP_GET, []() {
+        if (!requireAuth()) return;
         server.send_P(200, "text/html; charset=utf-8", RECOVERY_PAGE);
     });
-    updater.setup(&server);
+    updater.setup(&server, "/update", WEB_USER, mainDevicePassword());
     Update.onProgress([](size_t current, size_t total) {
         if (total) Display::drawOtaProgress((uint8_t)(current * 100UL / total));
     });
@@ -238,6 +258,7 @@ void Web::begin(Settings& settings) {
     server.on("/api/import", HTTP_POST, handleImport);
     server.on("/api/reboot", HTTP_POST, handleReboot);
     server.on("/api/refresh", HTTP_POST, []() {
+        if (!requireAuth()) return;
         mainTriggerRefresh();
         JsonDocument reply;
         reply["ok"] = true;
@@ -245,6 +266,7 @@ void Web::begin(Settings& settings) {
     });
 
     server.onNotFound([]() {
+        if (!requireAuth()) return;
         if (serveStatic(server.uri())) return;
         if (server.uri() == "/") server.send_P(200, "text/html; charset=utf-8", RECOVERY_PAGE);
         else sendError(404, "页面不存在");

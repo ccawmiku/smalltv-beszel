@@ -145,7 +145,7 @@ void Display::drawSplash(const char* line) {
         useFont("Silkscreen-16");
         tft.setTextDatum(MC_DATUM);
         tft.setTextColor(Theme::INK, Theme::BG);
-        tft.drawString("GLIMMER", SCREEN_W/2, 104);
+        tft.drawString("SMALLTV", SCREEN_W/2, 104);
         // 5 loading dots
         int dotX = SCREEN_W/2 - 18;
         for (int i = 0; i < 5; i++) {
@@ -170,10 +170,10 @@ void Display::drawSplash(const char* line) {
     }
 }
 
-void Display::drawSetupMode(const char* ap, const char* ip) {
+void Display::drawSetupMode(const char* ap, const char* ip, const char* password) {
     clear();
-    // Status bar: title "glimmer" + right meta "SETUP"
-    statusBar("glimmer", "SETUP", Theme::CORAL);
+    // Status bar: title "SMALLTV" + right meta "SETUP"
+    statusBar("SMALLTV", "SETUP", Theme::CORAL);
     // Spark logo above the call-to-action
     drawLogo(SCREEN_W/2 - 8, 26, Theme::AMBER);
 
@@ -190,23 +190,25 @@ void Display::drawSetupMode(const char* ap, const char* ip) {
 
     Display::useFont("Silkscreen-12");
     tft.setTextColor(Theme::MUTED, Theme::BG);
-    tft.drawString("THEN OPEN", SCREEN_W/2, 116);
+    tft.drawString("WIFI PASSWORD", SCREEN_W/2, 112);
+
+    Display::useFont("DMMono-11");
+    tft.setTextColor(Theme::AMBER, Theme::BG);
+    tft.drawString(password, SCREEN_W/2, 130);
+
+    Display::useFont("Silkscreen-12");
+    tft.setTextColor(Theme::MUTED, Theme::BG);
+    tft.drawString("OPEN", SCREEN_W/2, 154);
 
     Display::useFont("Silkscreen-16");
     tft.setTextColor(Theme::SKY, Theme::BG);
     String url = String("http://") + ip;
-    tft.drawString(url.c_str(), SCREEN_W/2, 140);
-
-    // 5-dot heartbeat row (replaces mascot)
-    int dotX = SCREEN_W/2 - 18;
-    for (int i = 0; i < 5; i++) {
-        uint16_t c = (i < 3) ? Theme::CORAL : Theme::LINE;
-        tft.fillRect(dotX + i * 9, 176, 6, 6, c);
-    }
+    tft.drawString(url.c_str(), SCREEN_W/2, 174);
 
     Display::useFont("DMMono-11");
     tft.setTextColor(Theme::MUTED, Theme::BG);
-    tft.drawString("v" FW_VERSION, SCREEN_W/2, 204);
+    tft.drawString("web user: admin", SCREEN_W/2, 198);
+    tft.drawString("v" FW_VERSION, SCREEN_W/2, 216);
 }
 
 void Display::drawConnecting(const char* ssid, int attempt) {
@@ -217,7 +219,7 @@ void Display::drawConnecting(const char* ssid, int attempt) {
         useFont("Silkscreen-16");
         tft.setTextDatum(MC_DATUM);
         tft.setTextColor(Theme::INK, Theme::BG);
-        tft.drawString("GLIMMER", SCREEN_W/2, 68);
+        tft.drawString("SMALLTV", SCREEN_W/2, 68);
         useFont("Silkscreen-12");
         tft.setTextColor(Theme::MUTED, Theme::BG);
         tft.drawString("Connecting WiFi", SCREEN_W/2, 100);
@@ -370,15 +372,4 @@ void Display::loadingDots(int x, int y, int litIndex, uint16_t accent, int count
     int lit = ((litIndex % count) + count) % count;   // safe for negatives
     for (int i = 0; i < count; i++)
         tft.fillRect(x + i * 9, y, 6, 6, i == lit ? accent : Theme::LINE);
-}
-
-// Channel theme color — defined here (alongside Display because that's where it's
-// used most) but declared in theme.h so other modules can call it.
-uint16_t Theme::channelColor(const char* name) {
-    if (!name) return MUTED;
-    if (!strcmp(name, "Antigravity")) return BLUE;
-    if (!strcmp(name, "Home")) return AMBER;
-    if (!strcmp(name, "Info")) return MINT;
-    if (!strcmp(name, "Gallery")) return LILAC;
-    return MUTED;
 }

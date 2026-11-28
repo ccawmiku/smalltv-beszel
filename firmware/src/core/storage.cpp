@@ -26,8 +26,20 @@ Settings Storage::load() {
     auto err = deserializeJson(doc, f);
     f.close();
     if (err || !doc.is<JsonObject>()) return s;
-    if (doc["schema"].is<const char*>() &&
-        strcmp(doc["schema"].as<const char*>(), "smalltv-beszel/1") != 0) return s;
+
+    const char* schema = doc["schema"] | "";
+    if (schema[0] != 0 && strcmp(schema, "smalltv-beszel/1") != 0) {
+        // A foreign schema is never partially imported.
+        return s;
+    }
+    if (schema[0] == 0) {
+        // One-time migration path: keep only Wi-Fi credentials so the
+        // firmware-first flash can still reach the web UI for the LittleFS
+        // update. Do not import any old glow/account/page settings.
+        s.wifiSSID = doc["wifi_ssid"] | "";
+        s.wifiPass = doc["wifi_pass"] | "";
+        return s;
+    }
 
     s.wifiSSID = doc["wifi_ssid"] | "";
     s.wifiPass = doc["wifi_pass"] | "";
