@@ -17,7 +17,7 @@ import (
 
 const (
 	loginPath        = "/api/collections/users/auth-with-password"
-	systemsPath      = "/api/collections/systems/records?perPage=50&fields=id,name,status,info,updated"
+	systemsPath      = "/api/collections/systems/records?perPage=50&sort=name&fields=id,name,status,info,updated"
 	maxResponseBytes = 4 << 20
 )
 

@@ -60,7 +60,7 @@ func (u *upstreamFixture) handler(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "{\"token\":\"test-token\"}")
 
 	case "/api/collections/systems/records":
-		if r.URL.RawQuery != "perPage=50&fields=id,name,status,info,updated" {
+		if r.URL.RawQuery != "perPage=50&sort=name&fields=id,name,status,info,updated" {
 			http.Error(w, "unexpected query", http.StatusBadRequest)
 			return
 		}
