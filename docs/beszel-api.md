@@ -50,6 +50,6 @@ Fields:
 - Additive fields are allowed.
 - Existing field names and types must not change within firmware `v0.1.x`.
 - The firmware reads only the first two hosts.
-- The Bridge sorts nothing itself; share exactly the two systems that should appear.
+- The Bridge requests Beszel systems sorted by name; share exactly the two systems that should appear.
 - On upstream failure, the Bridge keeps the last host array and sets `fresh=false`.
 - Credentials and Bearer tokens must never appear in responses or logs.

@@ -140,6 +140,9 @@ func TestSnapshotFieldConversionAndHTTPContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read snapshot error = %v", err)
 	}
+	if resp.ContentLength <= 0 || resp.ContentLength != int64(len(raw)) {
+		t.Fatalf("snapshot content length = %d, body bytes = %d", resp.ContentLength, len(raw))
+	}
 	if strings.Contains(string(raw), "test-password") || strings.Contains(string(raw), "test-token") {
 		t.Fatalf("snapshot response leaked credentials or token: %s", raw)
 	}
