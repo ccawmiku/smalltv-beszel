@@ -16,9 +16,14 @@ import (
 )
 
 const (
-	loginPath        = "/api/collections/users/auth-with-password"
-	systemsPath      = "/api/collections/systems/records?perPage=50&sort=name&fields=id,name,status,info,updated"
-	maxResponseBytes = 4 << 20
+	loginPath         = "/api/collections/users/auth-with-password"
+	systemsPath       = "/api/collections/systems/records?perPage=50&sort=name&fields=id,name,status,info,updated"
+	maxResponseBytes  = 4 << 20
+	maxHosts          = 2
+	maxSnapshotBytes  = 2048
+	maxHostIDRunes    = 15
+	maxHostNameRunes  = 23
+	maxHostStatusRune = 9
 )
 
 // Snapshot is the stable, read-only contract consumed by the display firmware.
@@ -128,6 +133,10 @@ func (b *Bridge) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	body, err := json.Marshal(snapshot)
 	if err != nil {
 		http.Error(w, "snapshot encoding failed", http.StatusInternalServerError)
+		return
+	}
+	if len(body)+1 > maxSnapshotBytes {
+		http.Error(w, "snapshot exceeds firmware contract", http.StatusInternalServerError)
 		return
 	}
 	body = append(body, '\n')
@@ -265,13 +274,16 @@ func parseSystems(body []byte) ([]Host, error) {
 		return nil, fmt.Errorf("decode systems response: %w", err)
 	}
 
-	hosts := make([]Host, 0, len(payload.Items))
+	hosts := make([]Host, 0, minInt(len(payload.Items), maxHosts))
 	for _, item := range payload.Items {
+		if len(hosts) >= maxHosts {
+			break
+		}
 		info := decodeInfo(item.Info)
 		hosts = append(hosts, Host{
-			ID:      textValue(item.ID),
-			Name:    textValue(item.Name),
-			Status:  textValue(item.Status),
+			ID:      truncateRunes(textValue(item.ID), maxHostIDRunes),
+			Name:    truncateRunes(textValue(item.Name), maxHostNameRunes),
+			Status:  truncateRunes(textValue(item.Status), maxHostStatusRune),
 			CPU:     metricValue(info, "cpu"),
 			Mem:     metricValue(info, "mp"),
 			Disk:    metricValue(info, "dp"),
@@ -280,6 +292,24 @@ func parseSystems(body []byte) ([]Host, error) {
 		})
 	}
 	return hosts, nil
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func truncateRunes(value string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit])
 }
 
 func decodeInfo(raw json.RawMessage) map[string]json.RawMessage {

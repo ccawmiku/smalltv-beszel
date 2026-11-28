@@ -317,3 +317,50 @@ func TestLoadConfigDefaultsAndValidation(t *testing.T) {
 		t.Errorf("invalid CACHE_TTL error = %v", err)
 	}
 }
+
+
+func TestSnapshotIsCappedToFirmwareContract(t *testing.T) {
+	body := `{"items":[`
+	for i := 0; i < 6; i++ {
+		if i > 0 {
+			body += ","
+		}
+		id := strings.Repeat("i", 80)
+		name := strings.Repeat("名", 80)
+		status := strings.Repeat("s", 40)
+		body += `{"id":"` + id + `","name":"` + name + `","status":"` + status + `","info":{"cpu":1,"mp":2,"dp":3,"dt":4},"updated":1764331260}`
+	}
+	body += `]}`
+
+	_, upstream := newUpstreamFixture(t, testReply{status: http.StatusOK, body: body})
+	clock := &testClock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
+	bridge := newTestBridge(t, upstream.URL, clock)
+	front := httptest.NewServer(bridge.Handler())
+	defer front.Close()
+
+	resp, err := http.Get(front.URL + "/v1/snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > maxSnapshotBytes {
+		t.Fatalf("snapshot bytes = %d, max = %d", len(raw), maxSnapshotBytes)
+	}
+	if resp.ContentLength != int64(len(raw)) {
+		t.Fatalf("content length = %d, body = %d", resp.ContentLength, len(raw))
+	}
+	var snapshot Snapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Hosts) != maxHosts {
+		t.Fatalf("hosts = %d, want %d", len(snapshot.Hosts), maxHosts)
+	}
+	if len([]rune(snapshot.Hosts[0].Name)) != maxHostNameRunes {
+		t.Fatalf("name runes = %d, want %d", len([]rune(snapshot.Hosts[0].Name)), maxHostNameRunes)
+	}
+}

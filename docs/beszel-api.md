@@ -49,7 +49,8 @@ Fields:
 
 - Additive fields are allowed.
 - Existing field names and types must not change within firmware `v0.1.x`.
-- The firmware reads only the first two hosts.
+- The Bridge returns at most the first two hosts, sorted by name, and caps ID/name/status lengths so the snapshot stays below 2048 bytes.
+- The firmware also reads at most the first two hosts.
 - The Bridge requests Beszel systems sorted by name; share exactly the two systems that should appear.
 - On upstream failure, the Bridge keeps the last host array and sets `fresh=false`.
 - Credentials and Bearer tokens must never appear in responses or logs.
