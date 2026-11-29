@@ -23,7 +23,7 @@ The display never owns Beszel credentials. The bridge keeps the login token in m
 - `core/storage.*`: `smalltv-beszel/1` settings schema in LittleFS.
 - `core/web.*`: Chinese settings UI, backup/restore and web OTA.
 - `data/beszel.*`: HTTP bridge client and compact fixed-size host model.
-- `ui/screen.*`: the only normal screen: VT323-86 time plus uniform-square DEV/LOAD/RAM/ICMP/TCP groups.
+- `ui/screen.*` draws the VT323-86 clock, month and day, and CPU/LOAD/RAM/NET/PING lamp array.
 - `main.cpp`: Wi-Fi, NTP, refresh scheduling and partial redraw ticks.
 
 ## Clock rendering invariant
@@ -31,19 +31,18 @@ The display never owns Beszel credentials. The bridge keeps the login token in m
 Time uses the upstream `VT323-86` VLW font. A small built-in digit renderer is retained only as a migration fallback when the new LittleFS has not yet been uploaded.
 
 - The complete time rectangle is cleared on a minute change.
-- Hours, colon and minutes are rendered from the same VT323-86 metrics after the clear.
-- No cached per-glyph geometry is used.
-- `verify_clock.py` guards the joint-rectangle clock and uniform square layout.
+- Hours and minutes use VT323-86. The colon is two red squares that toggle at each second boundary.
+- UTC timestamps are converted with the configured offset before the clock and night brightness schedule use them.
+- `verify_clock.py` checks glyph bounds. `panel_test.cpp` checks the lamp layout and night schedule.
 
 ## Refresh policy
 
-- Time check: once per second.
-- Full screen draw: boot or settings change.
-- Clock partial draw: only changed digit cells and the date.
+- Display tick runs every 50 ms. Animated lamps and the colon redraw only when their color changes.
+- Full screen draw runs at boot. A minute or date change redraws the clock rectangle.
 - Beszel fetch: 10-600 seconds according to settings, default 30 seconds.
 - Snapshot schema 2 supplies all devices plus ICMP/TCP monitor summaries.
-- Stale data: preserve last hosts, set `fresh=false`, show `STALE`.
-- Offline: show `OFFLINE`, keep the clock running.
+- Stale data keeps the last snapshot and turns the footer yellow.
+- Wi-Fi disconnection turns the footer gray while the clock continues running.
 
 ## Security boundary
 

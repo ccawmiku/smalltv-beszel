@@ -57,7 +57,7 @@ form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 fieldset { padding: 18px; min-width: 0; }
 legend { color: var(--amber); padding: 0 7px; }
 label { display: grid; gap: 6px; margin: 13px 0; color: var(--dim); }
-input[type=text], input[type=password], input[type=url], input[type=number], input:not([type]) {
+input[type=text], input[type=password], input[type=url], input[type=number], input[type=time], input:not([type]) {
   width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
   padding: 10px 11px; font: inherit;
 }
@@ -66,6 +66,7 @@ input[type=range] { width: 100%; accent-color: var(--amber); }
 .checks { display: flex; gap: 20px; flex-wrap: wrap; }
 .checks label { display: flex; align-items: center; gap: 8px; }
 .checks input { accent-color: var(--amber); }
+.schedule { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .save-row { grid-column: 1 / -1; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 15px; }
 .message-ok { color: var(--mint); }
 .message-error { color: var(--coral); }

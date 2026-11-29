@@ -1,107 +1,44 @@
 #include "screen.h"
 #include "config.h"
 #include "display.h"
+#include "lamps.h"
+#include "local_clock.h"
 #include "theme.h"
 #include <LittleFS.h>
-#include <time.h>
-#include <math.h>
-#include <string.h>
 
 namespace {
 constexpr int TIME_X = 4;
-constexpr int TIME_Y = 4;
+constexpr int TIME_Y = 2;
 constexpr int TIME_W = 232;
-constexpr int TIME_H = 68;
-constexpr int GROUP_X = 70;
-constexpr int GROUP_W = 160;
-constexpr int GROUP_H = 22;
-constexpr int DEV_Y = 76;
-constexpr int LOAD_Y = 104;
-constexpr int RAM_Y = 132;
-constexpr int ICMP_Y = 165;
-constexpr int TCP_Y = 196;
-constexpr uint8_t MAX_SQUARE = 19;
+constexpr int TIME_H = 67;
+constexpr int HOURS_X = 16;
+constexpr int MINUTES_X = 107;
+constexpr int CLOCK_TEXT_Y = 2;
+constexpr int COLON_X = 91;
+constexpr int DATE_X = 195;
+constexpr int FRAME_X = 8;
+constexpr int FRAME_Y = 74;
+constexpr int FRAME_W = 224;
+constexpr int FRAME_H = 158;
+constexpr int PROBE_RULE_Y = 167;
 
-int s_lastHour = -1;
-int s_lastMinute = -1;
+// Beszel green, yellow, red and muted LEDs, converted to RGB565.
+constexpr uint16_t LED_COLORS[] = {0x262B, 0xED81, 0xEA28, 0x6B8F, 0x0923};
+constexpr uint16_t PANEL_BG = 0x0841;
+constexpr uint16_t SOCKET = 0x18C4;
+
+tm s_lastClock{};
 bool s_lastTimeValid = false;
+bool s_colonLit = false;
 uint32_t s_lastSnapshotStamp = 0;
+uint8_t s_lastDeviceCount = 0;
+uint8_t s_lastProbeCount = 0;
+uint8_t s_cpuPainted[BESZEL_MAX_DEVICES];
+uint8_t s_netPainted[BESZEL_MAX_DEVICES];
 bool s_lastFresh = false;
 bool s_lastWifi = false;
-uint8_t s_lastDeviceCount = 255;
-uint8_t s_lastIcmpCount = 255;
-uint8_t s_lastTcpCount = 255;
 
-uint16_t levelColor(uint8_t level) {
-    switch (level) {
-        case 0: return Theme::MINT;
-        case 1: return Theme::AMBER;
-        case 2: return Theme::CORAL;
-        default: return Theme::MUTED;
-    }
-}
-
-uint16_t deviceStatusColor(uint8_t level) {
-    if (level == 0) return Theme::MINT;
-    if (level == 1) return Theme::AMBER;
-    return Theme::MUTED;
-}
-
-uint16_t lossColor(int16_t loss) {
-    if (loss < 0) return Theme::MUTED;
-    if (loss > 2) return Theme::CORAL;
-    if (loss > 0) return Theme::AMBER;
-    return Theme::MINT;
-}
-
-uint16_t latencyColor(int16_t ms) {
-    if (ms < 0) return Theme::MUTED;
-    if (ms > 150) return Theme::CORAL;
-    if (ms > 80) return Theme::AMBER;
-    return Theme::MINT;
-}
-
-struct GridMetrics {
-    uint8_t rows;
-    uint8_t cols;
-    uint8_t size;
-};
-
-GridMetrics sharedGrid(uint8_t densest) {
-    GridMetrics best{1, 1, 1};
-    int bestScore = -1000;
-    const int maxRows = min<int>(densest, GROUP_H);
-    for (int rows = 1; rows <= maxRows; ++rows) {
-        const int cols = (densest + rows - 1) / rows;
-        const int size = min<int>(MAX_SQUARE,
-                         min<int>((GROUP_H - (rows - 1)) / rows,
-                                  (GROUP_W - (cols - 1)) / cols));
-        if (size < 1) continue;
-        const int score = size * 100 - rows;
-        if (score > bestScore) {
-            bestScore = score;
-            best.rows = rows;
-            best.cols = cols;
-            best.size = size;
-        }
-    }
-    return best;
-}
-
-GridMetrics gridForCount(uint8_t count, uint8_t size) {
-    if (count == 0) return {1, 1, size};
-    const int maxRows = max<int>(1, min<int>(count, GROUP_H / max<int>(1, size)));
-    for (int rows = 1; rows <= maxRows; ++rows) {
-        const int cols = (count + rows - 1) / rows;
-        const int width = cols * size + (cols - 1);
-        const int height = rows * size + (rows - 1);
-        if (width <= GROUP_W && height <= GROUP_H) return {(uint8_t)rows, (uint8_t)cols, size};
-    }
-    return {1, 1, size};
-}
-
-
-const uint8_t FALLBACK_DIGITS[10][7] = {
+const uint8_t PIXEL_DIGITS[10][7] = {
     {0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110},
     {0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110},
     {0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111},
@@ -114,240 +51,167 @@ const uint8_t FALLBACK_DIGITS[10][7] = {
     {0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110}
 };
 
-void drawFallbackDigit(int digit, int x, int y, uint16_t color) {
-    if (digit < 0 || digit > 9) return;
-    for (int row = 0; row < 7; ++row) {
-        for (int col = 0; col < 5; ++col) {
-            if (FALLBACK_DIGITS[digit][row] & (1 << (4 - col))) {
-                tft.fillRect(x + col * 7, y + row * 7, 7, 7, color);
+void paintNumber(int value, int x, int y, int scale, uint16_t color) {
+    const int digits[] = {value < 0 ? -1 : value / 10, value < 0 ? -1 : value % 10};
+    for (int digit : digits) {
+        for (int row = 0; row < 7; ++row) {
+            const uint8_t bits = digit < 0 ? (row == 3 ? 0b11111 : 0) : PIXEL_DIGITS[digit][row];
+            for (int col = 0; col < 5; ++col) {
+                if (bits & (1 << (4 - col))) {
+                    tft.fillRect(x + col * scale, y + row * scale, scale, scale, color);
+                }
             }
         }
+        x += 6 * scale;
     }
 }
 
-void paintFallbackClock(int hour, int minute) {
-    const int digits[4] = {hour / 10, hour % 10, minute / 10, minute % 10};
-    const int xs[4] = {31, 76, 129, 174};
-    for (int i = 0; i < 4; ++i) {
-        drawFallbackDigit(digits[i], xs[i], 16, i < 2 ? Theme::INK : Theme::AMBER);
-    }
-    tft.fillRect(114, 29, 7, 7, Theme::CORAL);
-    tft.fillRect(114, 50, 7, 7, Theme::CORAL);
+void paintColon(bool lit) {
+    const uint16_t color = lit ? Theme::CORAL : Theme::BG;
+    tft.fillRect(COLON_X, 23, 7, 7, color);
+    tft.fillRect(COLON_X, 43, 7, 7, color);
+    s_colonLit = lit;
 }
 
-void paintClock(bool valid, int hour, int minute) {
+void paintClock(bool valid, const tm& local) {
     tft.fillRect(TIME_X, TIME_Y, TIME_W, TIME_H, Theme::BG);
-    const bool hasVtFont = LittleFS.exists("/fonts/VT323-86.vlw");
-    if (hasVtFont) {
+    const uint16_t hourColor = valid ? Theme::INK : Theme::INK_DIM;
+    const uint16_t minuteColor = valid ? Theme::AMBER : Theme::INK_DIM;
+    if (LittleFS.exists("/fonts/VT323-86.vlw")) {
         Display::useFont("VT323-86");
         tft.setTextDatum(TL_DATUM);
-    } else if (valid) {
-        // Migration fallback: firmware can be flashed before the new LittleFS.
-        paintFallbackClock(hour, minute);
-        return;
+        char hours[] = "--", minutes[] = "--";
+        if (valid) {
+            snprintf(hours, sizeof(hours), "%02u", static_cast<unsigned>(local.tm_hour) % 24);
+            snprintf(minutes, sizeof(minutes), "%02u", static_cast<unsigned>(local.tm_min) % 60);
+        }
+        tft.setTextColor(hourColor, Theme::BG);
+        tft.drawString(hours, HOURS_X, CLOCK_TEXT_Y);
+        tft.setTextColor(minuteColor, Theme::BG);
+        tft.drawString(minutes, MINUTES_X, CLOCK_TEXT_Y);
     } else {
-        return;
+        // Keeps the display readable during firmware-first upgrades.
+        paintNumber(valid ? local.tm_hour : -1, HOURS_X + 4, 14, 6, hourColor);
+        paintNumber(valid ? local.tm_min : -1, MINUTES_X + 4, 14, 6, minuteColor);
     }
 
-    if (!valid) {
-        const char* text = "--:--";
-        const int width = tft.textWidth(text);
-        tft.setTextColor(Theme::INK_DIM, Theme::BG);
-        tft.drawString(text, (SCREEN_W - width) / 2, 2);
-        return;
+    if (valid) {
+        paintNumber(local.tm_mon + 1, DATE_X, 9, 3, Theme::INK);
+        tft.drawFastHLine(DATE_X, 34, 33, Theme::LINE);
+        paintNumber(local.tm_mday, DATE_X, 39, 3, Theme::INK_DIM);
     }
-
-    char hh[3], mm[3];
-    snprintf(hh, sizeof(hh), "%02d", hour);
-    snprintf(mm, sizeof(mm), "%02d", minute);
-    const int hw = tft.textWidth(hh);
-    const int cw = tft.textWidth(":");
-    const int mw = tft.textWidth(mm);
-    int x = (SCREEN_W - (hw + cw + mw)) / 2;
-    const int y = 2;
-
-    tft.setTextColor(Theme::INK, Theme::BG);
-    tft.drawString(hh, x, y);
-    x += hw;
-    tft.setTextColor(Theme::CORAL, Theme::BG);
-    tft.drawString(":", x, y);
-    x += cw;
-    tft.setTextColor(Theme::AMBER, Theme::BG);
-    tft.drawString(mm, x, y);
+    paintColon(valid && local.tm_sec % 2 == 0);
 }
 
-void paintLabel(const char* text, int y, uint16_t color) {
-    tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(color, Theme::BG);
-    tft.drawString(text, 10, y);
+void paintLabel(const char* text, int y) {
+    tft.setTextDatum(ML_DATUM);
+    tft.setTextColor(Theme::INK_DIM, PANEL_BG);
+    tft.drawString(text, 15, y);
 }
 
-void paintLabelsAndRules() {
+void paintFrame() {
+    tft.fillRect(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, PANEL_BG);
+    tft.drawRect(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, Theme::LINE);
+    tft.drawFastVLine(48, FRAME_Y + 1, FRAME_H - 2, Theme::LINE);
+    tft.drawFastHLine(FRAME_X + 1, PROBE_RULE_Y, FRAME_W - 2, Theme::LINE);
     Display::useFont("Silkscreen-12");
-    paintLabel("DEV", 80, Theme::INK);
-    paintLabel("LOAD", 108, Theme::INK_DIM);
-    paintLabel("RAM", 136, Theme::INK_DIM);
-    paintLabel("ICMP", 169, Theme::SKY);
-    paintLabel("TCP", 200, Theme::SKY);
-
-    for (int x = 10; x < 230; x += 5) {
-        tft.drawPixel(x, 72, Theme::LINE);
-        tft.drawPixel(x, 158, Theme::LINE);
-    }
+    paintLabel("CPU", Lamps::CpuY);
+    paintLabel("LOAD", Lamps::LoadY);
+    paintLabel("RAM", Lamps::RamY);
+    paintLabel("NET", Lamps::NetY);
+    paintLabel("PING", Lamps::ProbeY);
 }
 
-void drawOneSquare(int x, int y, int size, uint16_t color) {
-    tft.fillRect(x, y, size, size, color);
+void paintLamp(int index, int count, int center, uint8_t level) {
+    const int x = Lamps::x(index, count);
+    const int y = Lamps::y(center, count);
+    const int size = Lamps::size(count);
+    tft.drawRect(x, y, size, size, SOCKET);
+    tft.fillRect(x + 1, y + 1, size - 2, size - 2, LED_COLORS[level]);
 }
 
-void drawSplitSquare(int x, int y, int size, uint16_t topColor, uint16_t bottomColor) {
-    if (size < 3) {
-        drawOneSquare(x, y, size, topColor == Theme::MUTED ? bottomColor : topColor);
-        return;
-    }
-    const int topHeight = (size - 1) / 2;
-    const int bottomHeight = size - topHeight - 1;
-    tft.fillRect(x, y, size, topHeight, topColor);
-    tft.fillRect(x, y + topHeight, size, 1, Theme::BG);
-    tft.fillRect(x, y + topHeight + 1, size, bottomHeight, bottomColor);
-}
-
-void clearGroup(int y) {
-    tft.fillRect(GROUP_X, y, GROUP_W, GROUP_H, Theme::BG);
-}
-
-template <typename Paint>
-void drawDistributed(uint8_t count, int y, uint8_t size, Paint paintAt) {
-    clearGroup(y);
-    if (!count || !size) return;
-    const GridMetrics grid = gridForCount(count, size);
-    const int rows = grid.rows;
-    const int rowHeight = rows * size + (rows - 1);
-    const int top = y + (GROUP_H - rowHeight) / 2;
-    int remaining = count;
-
-    for (int row = 0; row < rows; ++row) {
-        const int rowsLeft = rows - row;
-        const int inRow = (remaining + rowsLeft - 1) / rowsLeft;
-        int yy = top;
-        if (rows > 1) yy = top + (int)lroundf((float)row * (rowHeight - size) / (rows - 1));
-        for (int col = 0; col < inRow; ++col) {
-            int xx = GROUP_X;
-            if (inRow > 1) {
-                xx = GROUP_X + (int)lroundf((float)col * (GROUP_W - size) / (inRow - 1));
-            } else {
-                xx = GROUP_X + (GROUP_W - size) / 2;
-            }
-            paintAt(xx, yy, size, remaining - 1);
-            remaining--;
+void paintAnimated(const BeszelSnapshot& snapshot, uint32_t nowMs, bool force) {
+    for (int i = 0; i < snapshot.deviceCount; ++i) {
+        const BeszelDeviceSquare& device = snapshot.devices[i];
+        const uint32_t devicePhase = nowMs + i * 151;
+        const uint8_t cpu = Lamps::cpu(device.status, device.cpu, devicePhase);
+        if (force || cpu != s_cpuPainted[i]) {
+            paintLamp(i, snapshot.deviceCount, Lamps::CpuY, cpu);
+            s_cpuPainted[i] = cpu;
+        }
+        const uint8_t net = Lamps::network(device.status, device.netBPS, devicePhase + 350);
+        if (force || net != s_netPainted[i]) {
+            paintLamp(i, snapshot.deviceCount, Lamps::NetY, net);
+            s_netPainted[i] = net;
         }
     }
 }
 
-void paintDeviceGroups(const BeszelSnapshot& snapshot) {
-    const uint8_t densest = max<uint8_t>(snapshot.deviceCount,
-                              max<uint8_t>(snapshot.icmpCount, snapshot.tcpCount));
-    const uint8_t size = sharedGrid(densest).size;
+void paintDeviceGroups(const BeszelSnapshot& snapshot, uint32_t nowMs) {
+    // Only the lamp interiors can change after the frame and labels are drawn.
+    tft.fillRect(Lamps::BankLeft, FRAME_Y + 1, Lamps::BankWidth, PROBE_RULE_Y - FRAME_Y - 1, PANEL_BG);
+    tft.fillRect(Lamps::BankLeft, PROBE_RULE_Y + 1, Lamps::BankWidth, FRAME_Y + FRAME_H - PROBE_RULE_Y - 2, PANEL_BG);
 
-    drawDistributed(snapshot.deviceCount, DEV_Y, size,
-        [&](int x, int y, int s, int index) {
-            const uint8_t level = snapshot.devices[index].status;
-            drawOneSquare(x, y, s, deviceStatusColor(level));
-        });
+    for (int i = 0; i < snapshot.deviceCount; ++i) {
+        const BeszelDeviceSquare& device = snapshot.devices[i];
+        const bool online = device.status == Lamps::Green;
+        paintLamp(i, snapshot.deviceCount, Lamps::LoadY, online ? device.load : static_cast<uint8_t>(Lamps::Gray));
+        paintLamp(i, snapshot.deviceCount, Lamps::RamY, online ? device.ram : static_cast<uint8_t>(Lamps::Gray));
+    }
 
-    drawDistributed(snapshot.deviceCount, LOAD_Y, size,
-        [&](int x, int y, int s, int index) {
-            drawOneSquare(x, y, s, levelColor(snapshot.devices[index].load));
-        });
+    const int probeCount = snapshot.icmpCount + snapshot.tcpCount;
+    for (int i = 0; i < probeCount; ++i) {
+        const BeszelNetworkPoint& probe = i < snapshot.icmpCount
+            ? snapshot.icmp[i] : snapshot.tcp[i - snapshot.icmpCount];
+        paintLamp(i, probeCount, Lamps::probeY(i, probeCount), probe.level);
+    }
 
-    drawDistributed(snapshot.deviceCount, RAM_Y, size,
-        [&](int x, int y, int s, int index) {
-            drawOneSquare(x, y, s, levelColor(snapshot.devices[index].ram));
-        });
-
-    drawDistributed(snapshot.icmpCount, ICMP_Y, size,
-        [&](int x, int y, int s, int index) {
-            const BeszelNetworkPoint& p = snapshot.icmp[index];
-            drawSplitSquare(x, y, s, lossColor(p.loss), latencyColor(p.latency));
-        });
-
-    drawDistributed(snapshot.tcpCount, TCP_Y, size,
-        [&](int x, int y, int s, int index) {
-            const BeszelNetworkPoint& p = snapshot.tcp[index];
-            drawSplitSquare(x, y, s, lossColor(p.loss), latencyColor(p.latency));
-        });
+    paintAnimated(snapshot, nowMs, true);
+    s_lastSnapshotStamp = snapshot.fetchedAtMs;
+    s_lastDeviceCount = snapshot.deviceCount;
+    s_lastProbeCount = probeCount;
 }
 
 void paintFooter(bool fresh, bool wifiConnected) {
-    tft.fillRect(10, 230, 220, 2, Theme::BG);
-    const uint16_t color = !wifiConnected ? Theme::MUTED
-                         : fresh ? Theme::MINT : Theme::AMBER;
-    tft.fillRect(10, 230, 220, 2, color);
-}
-
-void seedCache(const BeszelSnapshot& snapshot, bool wifiConnected) {
-    s_lastSnapshotStamp = snapshot.fetchedAtMs;
-    s_lastFresh = snapshot.fresh;
+    const uint8_t level = !wifiConnected ? Lamps::Gray : fresh ? Lamps::Green : Lamps::Yellow;
+    tft.fillRect(FRAME_X, Lamps::FooterY, FRAME_W, 2, LED_COLORS[level]);
+    s_lastFresh = fresh;
     s_lastWifi = wifiConnected;
-    s_lastDeviceCount = snapshot.deviceCount;
-    s_lastIcmpCount = snapshot.icmpCount;
-    s_lastTcpCount = snapshot.tcpCount;
 }
 } // namespace
 
-void Screen::invalidateData() {
-    s_lastSnapshotStamp = 0;
-    s_lastFresh = false;
-    s_lastDeviceCount = 255;
-    s_lastIcmpCount = 255;
-    s_lastTcpCount = 255;
-}
-
-void Screen::draw(const Settings&, const BeszelSnapshot& snapshot,
-                  uint32_t, bool wifiConnected) {
+void Screen::draw(const Settings& settings, const BeszelSnapshot& snapshot,
+                  uint32_t nowMs, bool wifiConnected) {
     Display::clear();
-    const time_t now = time(nullptr);
-    const bool timeValid = now > 1000000000L;
-    struct tm tmv{};
-    if (timeValid) localtime_r(&now, &tmv);
-
-    paintClock(timeValid, timeValid ? tmv.tm_hour : 0, timeValid ? tmv.tm_min : 0);
-    paintLabelsAndRules();
-    paintDeviceGroups(snapshot);
+    paintFrame();
+    s_lastClock = {};
+    s_lastTimeValid = LocalClock::read(time(nullptr), settings.tzMinutes, s_lastClock);
+    paintClock(s_lastTimeValid, s_lastClock);
+    paintDeviceGroups(snapshot, nowMs);
     paintFooter(snapshot.valid && snapshot.fresh && wifiConnected, wifiConnected);
-
-    s_lastHour = timeValid ? tmv.tm_hour : -1;
-    s_lastMinute = timeValid ? tmv.tm_min : -1;
-    s_lastTimeValid = timeValid;
-    seedCache(snapshot, wifiConnected);
 }
 
-void Screen::tick(const Settings&, const BeszelSnapshot& snapshot,
-                  uint32_t, bool wifiConnected) {
-    const time_t now = time(nullptr);
-    const bool timeValid = now > 1000000000L;
-    struct tm tmv{};
-    if (timeValid) localtime_r(&now, &tmv);
-
-    if (timeValid != s_lastTimeValid
-        || (timeValid && (tmv.tm_hour != s_lastHour || tmv.tm_min != s_lastMinute))) {
-        paintClock(timeValid, timeValid ? tmv.tm_hour : 0, timeValid ? tmv.tm_min : 0);
-        s_lastTimeValid = timeValid;
-        s_lastHour = timeValid ? tmv.tm_hour : -1;
-        s_lastMinute = timeValid ? tmv.tm_min : -1;
+void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
+                  uint32_t nowMs, bool wifiConnected) {
+    tm local{};
+    const bool valid = LocalClock::read(time(nullptr), settings.tzMinutes, local);
+    if (valid != s_lastTimeValid || local.tm_hour != s_lastClock.tm_hour
+        || local.tm_min != s_lastClock.tm_min || local.tm_mon != s_lastClock.tm_mon
+        || local.tm_mday != s_lastClock.tm_mday) {
+        paintClock(valid, local);
+        s_lastTimeValid = valid;
+        s_lastClock = local;
+    } else if (const bool colonLit = valid && local.tm_sec % 2 == 0; colonLit != s_colonLit) {
+        paintColon(colonLit);
     }
 
-    const bool dataChanged = snapshot.fetchedAtMs != s_lastSnapshotStamp
-                          || snapshot.fresh != s_lastFresh
-                          || snapshot.deviceCount != s_lastDeviceCount
-                          || snapshot.icmpCount != s_lastIcmpCount
-                          || snapshot.tcpCount != s_lastTcpCount;
-    if (dataChanged) {
-        paintDeviceGroups(snapshot);
-        paintFooter(snapshot.valid && snapshot.fresh && wifiConnected, wifiConnected);
-        seedCache(snapshot, wifiConnected);
-    } else if (wifiConnected != s_lastWifi) {
-        paintFooter(snapshot.valid && snapshot.fresh && wifiConnected, wifiConnected);
-        s_lastWifi = wifiConnected;
+    if (snapshot.fetchedAtMs != s_lastSnapshotStamp || snapshot.deviceCount != s_lastDeviceCount
+        || snapshot.icmpCount + snapshot.tcpCount != s_lastProbeCount) {
+        paintDeviceGroups(snapshot, nowMs);
+    } else {
+        paintAnimated(snapshot, nowMs, false);
     }
+
+    const bool fresh = snapshot.valid && snapshot.fresh && wifiConnected;
+    if (fresh != s_lastFresh || wifiConnected != s_lastWifi) paintFooter(fresh, wifiConnected);
 }

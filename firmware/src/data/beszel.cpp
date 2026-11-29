@@ -1,5 +1,7 @@
 #include "beszel.h"
 #include "display.h"
+#include "lamps.h"
+#include "local_clock.h"
 #include <ArduinoJson.h>
 #include <ESP8266HTTPClient.h>
 #include <ESP8266WiFi.h>
@@ -10,17 +12,22 @@
 static constexpr int MAX_BRIDGE_BYTES = 8192;
 static int s_lastHttp = 0;
 
-static int16_t roundedMetric(JsonVariant value) {
+static float readMetric(JsonVariant value) {
     if (value.isNull()) return -1;
     const float f = value.as<float>();
     if (!isfinite(f) || f < 0) return -1;
-    return (int16_t)lroundf(min(f, 999.0f));
+    return f;
 }
 
-static uint8_t visualLevel(JsonVariant value) {
-    if (value.isNull()) return 3;
+static int16_t cpuPercent(JsonVariant value) {
+    const float cpu = readMetric(value);
+    return cpu >= 0 && cpu <= 100 ? lroundf(cpu) : -1;
+}
+
+static uint8_t visualLevel(JsonVariant value, uint8_t fallback = Lamps::Gray) {
+    if (value.isNull()) return fallback;
     const int level = value.as<int>();
-    return level >= 0 && level <= 3 ? (uint8_t)level : 3;
+    return level >= 0 && level <= Lamps::Gray ? (uint8_t)level : fallback;
 }
 
 static void copyTruncated(char* dst, size_t dstSize, const char* src) {
@@ -36,35 +43,38 @@ static uint8_t hostLoadLevel(const JsonObject& host) {
     const float disk = host["disk"] | -1.0f;
     const float worst = max(cpu, max(mem, disk));
     if (worst < 0) return 3;
-    if (worst >= 80) return 2;
-    if (worst >= 60) return 1;
+    if (worst >= 90) return 2;
+    if (worst >= 65) return 1;
     return 0;
 }
 
 static uint8_t hostRamLevel(const JsonObject& host) {
     const float mem = host["mem"] | -1.0f;
     if (mem < 0) return 3;
-    if (mem >= 80) return 2;
-    if (mem >= 60) return 1;
+    if (mem >= 90) return 2;
+    if (mem >= 65) return 1;
     return 0;
 }
 
 static uint8_t hostStatusLevel(const char* status) {
-    if (!status || !status[0]) return 3;
-    if (!strcasecmp(status, "up")) return 0;
-    if (!strcasecmp(status, "down") || !strcasecmp(status, "paused")) return 2;
-    return 1;
+    if (!strcasecmp(status, "up") || !strcasecmp(status, "online")) return Lamps::Green;
+    if (!strcasecmp(status, "down") || !strcasecmp(status, "offline")) return Lamps::Red;
+    if (!strcasecmp(status, "pending") || !strcasecmp(status, "warn")
+        || !strcasecmp(status, "warning") || !strcasecmp(status, "degraded")) return Lamps::Yellow;
+    return Lamps::Gray;
 }
 
-static void parseNetworkArray(JsonArray array, BeszelNetworkPoint* out, uint8_t& count) {
+static void parseNetworkArray(JsonArray array, BeszelNetworkPoint* out, uint8_t& count, bool tcp) {
     count = 0;
     if (array.isNull()) return;
     for (JsonObject item : array) {
         if (count >= BESZEL_MAX_NETWORK_ITEMS) break;
-        out[count].loss = roundedMetric(item["loss"]);
-        out[count].latency = roundedMetric(item["latency"]);
-        if (out[count].loss > 100) out[count].loss = 100;
-        count++;
+        BeszelNetworkPoint& point = out[count++];
+        point.loss = readMetric(item["loss"]);
+        if (point.loss > 100) point.loss = -1;
+        point.latency = lroundf(min(readMetric(item["latency"]), 60000.0f));
+        point.available = item["ok"] | (point.latency > 0 || point.loss > 0);
+        point.level = visualLevel(item["v"], Lamps::probe(point.available, point.loss, point.latency, tcp));
     }
 }
 
@@ -84,6 +94,8 @@ static bool parseDevices(JsonObject devices, BeszelSnapshot& out) {
         dst.status = visualLevel(item["s"]);
         dst.load = visualLevel(item["l"]);
         dst.ram = visualLevel(item["r"]);
+        dst.cpu = cpuPercent(item["c"]);
+        dst.netBPS = item["b"] | -1LL;
     }
     return out.deviceCount > 0;
 }
@@ -97,6 +109,7 @@ static bool parseLegacyHosts(JsonArray hosts, BeszelSnapshot& out) {
         dst.status = hostStatusLevel(host["status"] | "");
         dst.load = hostLoadLevel(host);
         dst.ram = hostRamLevel(host);
+        dst.cpu = cpuPercent(host["cpu"]);
     }
     out.totalDevices = out.deviceCount;
     out.onlineDevices = 0;
@@ -195,8 +208,8 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
 
     const bool parsedDevices = parseDevices(doc["devices"].as<JsonObject>(), out);
     if (parsedDevices) {
-        parseNetworkArray(doc["network"]["icmp"].as<JsonArray>(), out.icmp, out.icmpCount);
-        parseNetworkArray(doc["network"]["tcp"].as<JsonArray>(), out.tcp, out.tcpCount);
+        parseNetworkArray(doc["network"]["icmp"].as<JsonArray>(), out.icmp, out.icmpCount, false);
+        parseNetworkArray(doc["network"]["tcp"].as<JsonArray>(), out.tcp, out.tcpCount, true);
     } else if (!parseLegacyHosts(doc["hosts"].as<JsonArray>(), out)) {
         copyTruncated(out.error, sizeof(out.error), "devices missing");
         return false;
@@ -209,7 +222,7 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
         return false;
     }
 
-    if (out.bridgeTs > 1000000000LL && time(nullptr) < 1000000000L) {
+    if (out.bridgeTs > LocalClock::MIN_EPOCH && time(nullptr) <= LocalClock::MIN_EPOCH) {
         timeval tv = { (time_t)out.bridgeTs, 0 };
         settimeofday(&tv, nullptr);
     }

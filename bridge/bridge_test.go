@@ -63,7 +63,7 @@ func (u *upstreamFixture) handler(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "{\"token\":\"test-token\"}")
 
 	case "/api/collections/systems/records":
-		if r.URL.RawQuery != "perPage=100&sort=name&fields=id,name,status,info,updated" {
+		if r.URL.RawQuery != "perPage=100&sort=name,id&fields=id,name,status,info,updated" {
 			http.Error(w, "unexpected query", http.StatusBadRequest)
 			return
 		}
@@ -78,7 +78,7 @@ func (u *upstreamFixture) handler(w http.ResponseWriter, r *http.Request) {
 		writeTestReply(w, reply)
 
 	case "/api/collections/network_monitors/records":
-		if r.URL.RawQuery != "perPage=100&sort=protocol,target" {
+		if r.URL.RawQuery != "perPage=100&sort=protocol,target,id" {
 			http.Error(w, "unexpected query", http.StatusBadRequest)
 			return
 		}
@@ -151,7 +151,7 @@ func newTestBridge(t *testing.T, serverURL string, clock *testClock) *Bridge {
 func TestSnapshotFieldConversionAndHTTPContract(t *testing.T) {
 	const updated = "2026-11-28T11:59:00Z"
 	body := "{\"items\":[" +
-		"{\"id\":\"router\",\"name\":\"Router\",\"status\":\"up\",\"updated\":\"" + updated + "\",\"info\":{\"cpu\":12.6,\"mp\":34.4,\"dp\":50.5,\"dt\":70.5}}," +
+		"{\"id\":\"router\",\"name\":\"Router\",\"status\":\"up\",\"updated\":\"" + updated + "\",\"info\":{\"cpu\":12.6,\"mp\":34.4,\"dp\":50.5,\"dt\":70.5,\"bb\":150000}}," +
 		"{\"id\":\"nas\",\"name\":\"NAS\",\"status\":\"down\",\"info\":{\"cpu\":\"2.4\"},\"updated\":1764331200000}" +
 		"]}"
 
@@ -229,7 +229,10 @@ func TestSnapshotFieldConversionAndHTTPContract(t *testing.T) {
 		t.Fatalf("device items = %d, want 2", len(got.Devices.Items))
 	}
 	if got.Devices.Items[0].State != stateDown || got.Devices.Items[1].State != stateUp {
-		t.Errorf("device ordering = %+v, want down before up", got.Devices.Items)
+		t.Errorf("device ordering = %+v, want NAS before Router", got.Devices.Items)
+	}
+	if got.Devices.Items[0].NetBPS != -1 || got.Devices.Items[1].NetBPS != 150000 || got.Devices.Items[1].CPU != 13 {
+		t.Errorf("device metrics = %+v", got.Devices.Items)
 	}
 	if got.Network.ICMP == nil || got.Network.TCP == nil {
 		t.Error("network arrays must be non-nil")
@@ -239,7 +242,7 @@ func TestSnapshotFieldConversionAndHTTPContract(t *testing.T) {
 func TestSixDeviceSummaryAndLegacyHostLimit(t *testing.T) {
 	body := `{"items":[
 		{"id":"alpha","name":"alpha","status":"up","info":{"cpu":10,"mp":20,"dp":30},"updated":1},
-		{"id":"bravo","name":"bravo","status":"warn","info":{"cpu":65,"mp":55,"dp":40},"updated":1},
+		{"id":"bravo","name":"bravo","status":"pending","info":{"cpu":65,"mp":55,"dp":40},"updated":1},
 		{"id":"charlie","name":"charlie","status":"down","updated":1},
 		{"id":"delta","name":"delta","status":"paused","updated":1},
 		{"id":"echo","name":"echo","status":"up","info":{"cpu":95,"mp":85,"dp":70},"updated":1},
@@ -264,9 +267,9 @@ func TestSixDeviceSummaryAndLegacyHostLimit(t *testing.T) {
 		t.Fatalf("devices summary = %+v", snapshot.Devices)
 	}
 
-	wantStates := []int{stateDown, stateUnknown, stateWarn, stateUp, stateUp, stateUp}
-	wantLoads := []int{signalUnknown, signalUnknown, 1, 2, 1, 0}
-	wantRAM := []int{signalUnknown, signalUnknown, 0, 2, 1, 0}
+	wantStates := []int{stateUp, stateWarn, stateDown, stateUnknown, stateUp, stateUp}
+	wantLoads := []int{0, 1, signalUnknown, signalUnknown, 2, 1}
+	wantRAM := []int{0, 0, signalUnknown, signalUnknown, 1, 1}
 	if len(snapshot.Devices.Items) != 6 {
 		t.Fatalf("device items = %d, want 6", len(snapshot.Devices.Items))
 	}
@@ -280,7 +283,7 @@ func TestSixDeviceSummaryAndLegacyHostLimit(t *testing.T) {
 func TestNetworkGroupingAndMissingFields(t *testing.T) {
 	systems := `{"items":[{"id":"one","name":"one","status":"up","info":{"cpu":1,"mp":2,"dp":3},"updated":1}]}`
 	network := `{"items":[
-		{"protocol":"icmp","target":"z.example","enabled":true,"res":12345,"loss1h":0.4},
+		{"protocol":"icmp","target":"z.example","system":"one","enabled":true,"res":12345,"loss1h":0.4},
 		{"protocol":"tcp","target":"a.example","enabled":true,"res":500,"loss1h":0},
 		{"protocol":"icmp","target":"y.example","enabled":false,"res":8000,"loss1h":0},
 		{"protocol":"icmp","target":"x.example","enabled":true},
@@ -304,25 +307,51 @@ func TestNetworkGroupingAndMissingFields(t *testing.T) {
 	}
 
 	first := snapshot.Network.ICMP[0]
-	if math.Abs(first.Loss-0.4) > 0.0001 || first.Latency != 12 || !first.OK {
+	if math.Abs(first.Loss-0.4) > 0.0001 || first.Latency != 12 || !first.OK || first.Level != 1 {
 		t.Errorf("first icmp = %+v, want loss 0.4 latency 12 ok true", first)
 	}
 	second := snapshot.Network.ICMP[1]
-	if second.Loss != 0 || second.Latency != 8 || second.OK {
+	if second.Loss != 0 || second.Latency != 8 || second.OK || second.Level != signalUnknown {
 		t.Errorf("second icmp = %+v, want loss 0 latency 8 ok false", second)
 	}
 	third := snapshot.Network.ICMP[2]
-	if third.Loss != -1 || third.Latency != -1 || third.OK {
+	if third.Loss != -1 || third.Latency != -1 || third.OK || third.Level != signalUnknown {
 		t.Errorf("third icmp = %+v, want missing values -1/-1 ok false", third)
 	}
 
 	firstTCP := snapshot.Network.TCP[0]
-	if firstTCP.Loss != 0 || firstTCP.Latency != 1 || !firstTCP.OK {
+	if firstTCP.Loss != 0 || firstTCP.Latency != 1 || !firstTCP.OK || firstTCP.Level != 0 {
 		t.Errorf("first tcp = %+v, want loss 0 latency 1 ok true", firstTCP)
 	}
 	secondTCP := snapshot.Network.TCP[1]
-	if secondTCP.Loss != 100 || secondTCP.Latency != 0 || !secondTCP.OK {
+	if secondTCP.Loss != 100 || secondTCP.Latency != 0 || !secondTCP.OK || secondTCP.Level != 2 {
 		t.Errorf("second tcp = %+v, want loss 100 latency 0 ok true", secondTCP)
+	}
+}
+
+func TestMonitorSeverityUsesBeszelThresholds(t *testing.T) {
+	tests := []struct {
+		protocol     string
+		muted        bool
+		micros, loss float64
+		want         int
+	}{
+		{"icmp", false, 100000, 0, 0},
+		{"icmp", false, 100001, 0, 1},
+		{"icmp", false, 500001, 0, 2},
+		{"tcp", false, 500000, 0, 0},
+		{"tcp", false, 500001, 0, 1},
+		{"tcp", false, 2000001, 0, 2},
+		{"tcp", false, 10, 20, 1},
+		{"tcp", false, 10, 20.01, 2},
+		{"tcp", false, 0, 0, signalUnknown},
+		{"tcp", false, 10, -1, signalUnknown},
+		{"tcp", true, 2000001, 100, signalUnknown},
+	}
+	for _, test := range tests {
+		if got := monitorLevel(test.protocol, test.muted, test.micros, test.loss); got != test.want {
+			t.Errorf("monitorLevel(%+v) = %d", test, got)
+		}
 	}
 }
 

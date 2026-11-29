@@ -18,8 +18,8 @@ import (
 
 const (
 	loginPath   = "/api/collections/users/auth-with-password"
-	systemsPath = "/api/collections/systems/records?perPage=100&sort=name&fields=id,name,status,info,updated"
-	networkPath = "/api/collections/network_monitors/records?perPage=100&sort=protocol,target"
+	systemsPath = "/api/collections/systems/records?perPage=100&sort=name,id&fields=id,name,status,info,updated"
+	networkPath = "/api/collections/network_monitors/records?perPage=100&sort=protocol,target,id"
 
 	snapshotSchema   = 2
 	maxResponseBytes = 4 << 20
@@ -60,6 +60,7 @@ type Host struct {
 	Disk    int    `json:"disk"`
 	Temp    int    `json:"temp"`
 	Updated int64  `json:"updated"`
+	NetBPS  int64  `json:"-"`
 }
 
 type DevicesSummary struct {
@@ -72,9 +73,11 @@ type DevicesSummary struct {
 
 // DeviceSignal contains only the compact values required by the new screen.
 type DeviceSignal struct {
-	State int `json:"s"`
-	Load  int `json:"l"`
-	RAM   int `json:"r"`
+	State  int   `json:"s"`
+	Load   int   `json:"l"`
+	RAM    int   `json:"r"`
+	CPU    int   `json:"c"`
+	NetBPS int64 `json:"b"`
 }
 
 type NetworkSummary struct {
@@ -86,6 +89,7 @@ type NetworkSignal struct {
 	Loss    float64 `json:"loss"`
 	Latency int     `json:"latency"`
 	OK      bool    `json:"ok"`
+	Level   int     `json:"v"`
 }
 
 type apiSystemRecord struct {
@@ -103,7 +107,7 @@ type systemsResponse struct {
 type apiNetworkMonitorRecord struct {
 	Enabled  json.RawMessage `json:"enabled"`
 	Protocol json.RawMessage `json:"protocol"`
-	Target   json.RawMessage `json:"target"`
+	System   json.RawMessage `json:"system"`
 	Res      json.RawMessage `json:"res"`
 	Loss1h   json.RawMessage `json:"loss1h"`
 }
@@ -267,7 +271,11 @@ func (b *Bridge) fetchSnapshotData(ctx context.Context) ([]Host, NetworkSummary,
 	if err != nil {
 		return nil, NetworkSummary{}, err
 	}
-	network, err := b.fetchNetworkMonitors(ctx)
+	states := make(map[string]int, len(hosts))
+	for _, host := range hosts {
+		states[host.ID] = stateCode(host.Status)
+	}
+	network, err := b.fetchNetworkMonitors(ctx, states)
 	if err != nil {
 		return nil, NetworkSummary{}, err
 	}
@@ -364,12 +372,12 @@ func (b *Bridge) fetchSystems(ctx context.Context) ([]Host, error) {
 	return parseSystems(body)
 }
 
-func (b *Bridge) fetchNetworkMonitors(ctx context.Context) (NetworkSummary, error) {
+func (b *Bridge) fetchNetworkMonitors(ctx context.Context, states map[string]int) (NetworkSummary, error) {
 	body, err := b.fetchAuthorized(ctx, networkPath, "network monitors")
 	if err != nil {
 		return NetworkSummary{}, err
 	}
-	return parseNetworkMonitors(body)
+	return parseNetworkMonitors(body, states)
 }
 
 func readLimited(r io.Reader) ([]byte, error) {
@@ -397,12 +405,13 @@ func parseSystems(body []byte) ([]Host, error) {
 			Disk:    metricValue(info, "dp"),
 			Temp:    metricValue(info, "dt"),
 			Updated: timestampValue(item.Updated),
+			NetBPS:  bandwidthValue(info),
 		})
 	}
 	return hosts, nil
 }
 
-func parseNetworkMonitors(body []byte) (NetworkSummary, error) {
+func parseNetworkMonitors(body []byte, states map[string]int) (NetworkSummary, error) {
 	var payload networkResponse
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return NetworkSummary{}, fmt.Errorf("decode network monitors response: %w", err)
@@ -419,22 +428,27 @@ func parseNetworkMonitors(body []byte) (NetworkSummary, error) {
 		}
 
 		loss, lossOK := numberValue(item.Loss1h)
-		if !lossOK {
+		if !lossOK || loss < 0 || loss > 100 {
 			loss = -1
 		}
 
 		latency := -1
 		res, resOK := numberValue(item.Res)
-		if resOK {
+		if resOK && res >= 0 {
 			latency = int(math.Round(res / 1000))
 		}
 
 		// Beszel treats a record with neither a response nor packet loss as having no result yet.
-		available := (resOK && res > 0) || (lossOK && loss > 0)
+		available := res > 0 || loss > 0
+		enabled := boolValue(item.Enabled)
+		system := textValue(item.System)
+		status, known := states[system]
+		muted := !enabled || (system != "" && (!known || status != stateUp))
 		signal := NetworkSignal{
 			Loss:    loss,
 			Latency: latency,
-			OK:      boolValue(item.Enabled) && available,
+			OK:      enabled && available,
+			Level:   monitorLevel(protocol, muted, res, loss),
 		}
 		if protocol == "icmp" {
 			summary.ICMP = append(summary.ICMP, signal)
@@ -443,6 +457,26 @@ func parseNetworkMonitors(body []byte) (NetworkSummary, error) {
 		}
 	}
 	return summary, nil
+}
+
+func monitorLevel(protocol string, muted bool, micros, loss float64) int {
+	if muted || (micros <= 0 && loss <= 0) {
+		return signalUnknown
+	}
+	warn, critical := 100_000.0, 500_000.0 // Beszel ICMP thresholds in microseconds
+	if protocol == "tcp" {
+		warn, critical = 500_000, 2_000_000
+	}
+	switch {
+	case loss > 20 || micros > critical:
+		return 2
+	case loss > 0 || micros > warn:
+		return 1
+	case micros > 0 && loss == 0:
+		return 0
+	default:
+		return signalUnknown
+	}
 }
 
 func legacyHosts(hosts []Host) []Host {
@@ -456,27 +490,14 @@ func summarizeDevices(hosts []Host) DevicesSummary {
 	ordered := append([]Host(nil), hosts...)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		left, right := ordered[i], ordered[j]
-		leftState, rightState := stateCode(left.Status), stateCode(right.Status)
-		leftPriority, rightPriority := statePriority(leftState), statePriority(rightState)
-		if leftPriority != rightPriority {
-			return leftPriority < rightPriority
-		}
-
-		leftLoad, rightLoad := thresholdSignal(loadValue(left)), thresholdSignal(loadValue(right))
-		if severity(leftLoad) != severity(rightLoad) {
-			return severity(leftLoad) > severity(rightLoad)
-		}
-
-		leftRAM, rightRAM := thresholdSignal(left.Mem), thresholdSignal(right.Mem)
-		if severity(leftRAM) != severity(rightRAM) {
-			return severity(leftRAM) > severity(rightRAM)
-		}
-
 		leftName, rightName := strings.ToLower(left.Name), strings.ToLower(right.Name)
 		if leftName != rightName {
 			return leftName < rightName
 		}
-		return left.Name < right.Name
+		if left.Name != right.Name {
+			return left.Name < right.Name
+		}
+		return left.ID < right.ID
 	})
 
 	summary := DevicesSummary{
@@ -494,9 +515,11 @@ func summarizeDevices(hosts []Host) DevicesSummary {
 			summary.Offline++
 		}
 		summary.Items = append(summary.Items, DeviceSignal{
-			State: state,
-			Load:  thresholdSignal(loadValue(host)),
-			RAM:   thresholdSignal(host.Mem),
+			State:  state,
+			Load:   thresholdSignal(loadValue(host)),
+			RAM:    thresholdSignal(host.Mem),
+			CPU:    host.CPU,
+			NetBPS: host.NetBPS,
 		})
 	}
 	return summary
@@ -506,25 +529,12 @@ func stateCode(status string) int {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "up", "online":
 		return stateUp
-	case "warn", "warning", "degraded":
+	case "pending", "warn", "warning", "degraded":
 		return stateWarn
 	case "down", "offline":
 		return stateDown
 	default:
 		return stateUnknown
-	}
-}
-
-func statePriority(state int) int {
-	switch state {
-	case stateDown:
-		return 0
-	case stateUnknown:
-		return 1
-	case stateWarn:
-		return 2
-	default:
-		return 3
 	}
 }
 
@@ -543,25 +553,12 @@ func thresholdSignal(value int) int {
 		return signalUnknown
 	}
 	switch {
-	case value < 60:
+	case value < 65:
 		return 0
-	case value < 80:
+	case value < 90:
 		return 1
 	default:
 		return 2
-	}
-}
-
-func severity(signal int) int {
-	switch signal {
-	case 2:
-		return 3
-	case 1:
-		return 2
-	case 0:
-		return 1
-	default:
-		return 0
 	}
 }
 
@@ -612,6 +609,14 @@ func metricValue(info map[string]json.RawMessage, key string) int {
 		return -1
 	}
 	return int(math.Round(value))
+}
+
+func bandwidthValue(info map[string]json.RawMessage) int64 {
+	value, ok := numberValue(info["bb"])
+	if !ok || value < 0 || value > math.MaxUint32 {
+		return -1
+	}
+	return int64(math.Round(value))
 }
 
 func numberValue(raw json.RawMessage) (float64, bool) {
