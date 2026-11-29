@@ -48,8 +48,8 @@ Time uses the upstream `VT323-86` VLW font. A small built-in digit renderer is r
 
 - The Bridge binds to `192.168.1.1:8092`, not `0.0.0.0`.
 - It is not routed through Cloudflare Tunnel or Access.
-- The device web UI, OTA endpoint and WPA2 setup AP use Basic/WPA authentication. Username is `admin`; password is derived from the factory MAC and shown on the setup screen.
+- Web and OTA authentication use `admin` and the configured management password. A fresh filesystem uses the factory password displayed on the setup screen. The WPA2 setup AP always uses the factory password.
 - The Beszel identity must have role `readonly` and only the required systems shared.
 - The Bridge `.env` stays on the router with mode `0600`.
-- Device exports contain Wi-Fi credentials; treat backups as secrets.
+- Device exports may include Wi-Fi credentials and the custom management password. Store backups privately.
 - Firmware accepts only `http://` bridge URLs and does not implement Beszel authentication.

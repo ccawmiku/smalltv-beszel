@@ -4,6 +4,10 @@
 
 int main() {
     for (int count = 1; count <= 32; ++count) {
+        if (count > 1) {
+            assert(Lamps::x(0, count) == Lamps::BankLeft);
+            assert(Lamps::x(Lamps::columns(count) - 1, count) + Lamps::size(count) == Lamps::BankLeft + Lamps::BankWidth);
+        }
         for (int i = 0; i < count; ++i) {
             assert(Lamps::x(i, count) >= Lamps::BankLeft);
             assert(Lamps::x(i, count) + Lamps::size(count) <= Lamps::BankLeft + Lamps::BankWidth);
@@ -20,6 +24,7 @@ int main() {
     assert(cpu(Red, 1, 1200) == Red && cpu(Yellow, 99, 600) == Yellow);
     assert(cpu(Gray, 0, 0) == Gray && cpu(Green, -1, 0) == Gray);
     assert(cpu(Green, 15, 1000) == Green);
+    assert(cpu(Green, 0, 0) == Green && cpu(Green, 0, 3000) == Green);
     assert(cpu(Green, 16, 600) == Green && cpu(Green, 40, 1000) == Dim);
     assert(cpu(Green, 41, 600) == Dim && cpu(Green, 75, 0) == Green);
     assert(cpu(Green, 76, 0) == Yellow && cpu(Green, 90, 600) == Dim);

@@ -6,6 +6,7 @@ bool mainApMode();
 bool mainWifiConnected();
 String mainIpAddress();
 const char* mainDevicePassword();
+const char* mainWebPassword();
 const char* mainSetupApSsid();
 uint32_t mainUptimeSeconds();
 uint32_t mainLastRefreshMs();

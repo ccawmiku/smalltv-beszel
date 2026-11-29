@@ -5,8 +5,8 @@ namespace Lamps {
     enum : uint8_t { Green, Yellow, Red, Gray, Dim };
 
     constexpr int Columns = 10;
-    constexpr int BankLeft = 52;
-    constexpr int BankWidth = 175;
+    constexpr int BankLeft = 51;
+    constexpr int BankWidth = 182;
     constexpr int ProbePitch = 15;
     constexpr int CpuY = 87;
     constexpr int LoadY = 109;
@@ -20,13 +20,12 @@ namespace Lamps {
         const int rows = (count + Columns - 1) / Columns;
         return (count + rows - 1) / rows;
     }
-    constexpr int size(int count) { return count <= 4 ? 17 : count <= 7 ? 15 : 13; }
-    constexpr int pitch(int count) { return count <= 4 ? 26 : count <= 7 ? 22 : 17; }
+    constexpr int size(int count) { return count <= 4 ? 19 : count <= 7 ? 16 : 13; }
     constexpr int x(int index, int count) {
         const int cols = columns(count);
-        const int spacing = pitch(cols);
-        return BankLeft + (BankWidth - (cols - 1) * spacing - size(count)) / 2
-             + index % cols * spacing;
+        const int span = BankWidth - size(count);
+        if (cols <= 1) return BankLeft + span / 2;
+        return BankLeft + ((index % cols) * span + (cols - 1) / 2) / (cols - 1);
     }
     constexpr int y(int center, int count) { return center - size(count) / 2; }
     constexpr int probeY(int index, int count) { return ProbeY + (index / columns(count)) * ProbePitch; }

@@ -7,7 +7,7 @@ const painted = [];
 const text = [];
 const ctx = {
   fillRect(x, y, w, h) { painted.push({ x, y, w, h, color: this.fillStyle }); },
-  fillText(value, x, y) { text.push({ value, x, y }); }
+  fillText(value, x, y) { text.push({ value, x, y, color: this.fillStyle }); }
 };
 const elements = new Map();
 let now = 0;
@@ -29,7 +29,8 @@ const sandbox = vm.createContext(mocks);
 vm.runInContext(app, sandbox);
 
 const run = (script) => vm.runInContext(script, sandbox);
-const lampColors = (y) => painted.filter(p => p.y === y && p.w === 15 && p.h === 15).map(p => p.color);
+const lampsAt = (y) => painted.filter(p => p.y === y && p.w === 19 && p.h === 19);
+const lampColors = (y) => lampsAt(y).map(p => p.color);
 sandbox.snapshot = {
   wifi: 'connected', bridge_valid: true, bridge_fresh: true, time_synced: true,
   epoch_ms: Date.parse('2026-11-28T15:59:59Z'), uptime_ms: 0,
@@ -46,9 +47,13 @@ sandbox.snapshot = {
 
 run('renderState(snapshot)');
 assert.equal(elements.get('#clock-label').textContent, '23:59');
-assert.deepEqual(lampColors(80), ['#ef4444', '#22c55e', '#eab308'], 'CPU runs left to right');
-assert.deepEqual(lampColors(146), ['#6b7280', '#22c55e', '#6b7280'], 'NET never borrows the CPU status color');
-assert.deepEqual(lampColors(171), ['#eab308', '#eab308', '#22c55e', '#ef4444'], 'each probe fills one square');
+assert.deepEqual(lampColors(78), ['#ef4444', '#22c55e', '#eab308'], 'CPU runs left to right');
+assert.deepEqual(lampsAt(78).map(({x}) => x), [51, 133, 214], 'lamps use the full row width');
+assert.deepEqual(lampColors(144), ['#6b7280', '#22c55e', '#6b7280'], 'NET never borrows the CPU status color');
+assert.deepEqual(lampColors(169), ['#eab308', '#eab308', '#22c55e', '#ef4444'], 'each probe fills one square');
+assert.ok(!painted.some(p => p.y >= 72 && p.h > 19), 'the lamp area has no background panel');
+assert.equal(text.find(t => t.value === 'LOAD').color, '#ffd23f');
+assert.equal(text.find(t => t.value === 'PING').color, '#54b6ff');
 assert.ok(!painted.some(p => p.x === 91 && p.color === '#ff5247'));
 
 now = 1000;
@@ -57,7 +62,7 @@ text.length = 0;
 run('drawPreview(snapshot)');
 assert.equal(elements.get('#clock-label').textContent, '00:00');
 assert.equal(painted.filter(p => p.x === 91 && p.color === '#ff5247').length, 2);
-assert.deepEqual(lampColors(146), ['#6b7280', '#082418', '#6b7280'], 'traffic fades in the off phase');
+assert.deepEqual(lampColors(144), ['#6b7280', '#082418', '#6b7280'], 'traffic fades in the off phase');
 assert.ok(painted.some(p => p.y === 39 && p.color === '#d8cdb8'), 'the day is drawn below the month');
 assert.ok(text.some(t => t.value === 'CPU') && text.some(t => t.value === 'PING'));
 assert.equal(run('formatTimeInput(1380)'), '23:00');
@@ -66,8 +71,8 @@ assert.equal(run("parseTimeInput('07:00')"), 420);
 painted.length = 0;
 sandbox.snapshot.network.tcp = Array.from({length: 9}, () => ({ v: 0 }));
 run('drawPreview(snapshot)');
-const probeRects = (y) => painted.filter(p => p.y === y && p.w === 11 && p.h === 11);
-assert.equal(probeRects(173).length, 6);
-assert.equal(probeRects(188).length, 5, 'wrap an 11-probe group into balanced rows');
+const probeRects = (y) => painted.filter(p => p.y === y && p.w === 13 && p.h === 13);
+assert.equal(probeRects(172).length, 6);
+assert.equal(probeRects(187).length, 5, 'wrap an 11-probe group into balanced rows');
 
 console.log('Preview lamp order, colors, blink, midnight and time inputs verified');

@@ -31,6 +31,9 @@ String mainIpAddress() {
 uint32_t mainUptimeSeconds() { return millis() / 1000UL; }
 uint32_t mainLastRefreshMs() { return g_lastRefreshMs; }
 const char* mainDevicePassword() { return g_devicePassword; }
+const char* mainWebPassword() {
+    return g_settings.webPassword.isEmpty() ? mainDevicePassword() : g_settings.webPassword.c_str();
+}
 const char* mainSetupApSsid() { return g_setupSsid; }
 int mainLastBridgeHttp() { return Beszel::lastHttpStatus(); }
 const BeszelSnapshot* mainBeszelSnapshot() { return &g_snapshot; }
