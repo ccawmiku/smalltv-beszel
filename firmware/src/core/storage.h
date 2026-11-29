@@ -6,6 +6,7 @@
 struct Settings {
     String wifiSSID;
     String wifiPass;
+    String webPassword;
     String bridgeUrl = "http://192.168.1.1:8092/v1/snapshot";
     uint16_t refreshSec = DEFAULT_REFRESH_SEC;
     uint8_t brightness = DEFAULT_BRIGHTNESS;
@@ -22,6 +23,7 @@ namespace Storage {
     void begin();
     Settings load();
     void normalize(Settings& s);
+    bool validWebPassword(const String& password);
     void encode(JsonDocument& doc, const Settings& s);
     bool save(const Settings& s);
     void factoryReset();

@@ -20,7 +20,7 @@ for i in range(glyph_count):
 assert 'Display::useFont("VT323-86")' in source
 assert 'tft.fillRect(TIME_X, TIME_Y, TIME_W, TIME_H, Theme::BG);' in source
 assert 'paintColon(colonLit)' in source
-assert position('TIME_Y') + position('TIME_H') < position('FRAME_Y')
+assert position('TIME_Y') + position('TIME_H') < position('CLOCK_RULE_Y')
 assert position('DATE_X') + 33 <= position('TIME_X') + position('TIME_W')
 
 for origin, limit in (('HOURS_X', position('COLON_X')), ('MINUTES_X', position('DATE_X'))):

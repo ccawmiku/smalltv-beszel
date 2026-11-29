@@ -4,11 +4,13 @@ const preview = $('#preview');
 const ctx = preview.getContext('2d');
 const P = {
   bg:'#000000', ink:'#fff8e8', dim:'#d8cdb8', line:'#34293f', amber:'#ffd23f', colon:'#ff5247',
-  panel:'#080808', socket:'#181820', leds:['#22c55e', '#eab308', '#ef4444', '#6b7280', '#082418']
+  mint:'#8fe574', lilac:'#c385ff', sky:'#54b6ff',
+  leds:['#22c55e', '#eab308', '#ef4444', '#6b7280', '#082418']
 };
 const GREEN = 0, YELLOW = 1, RED = 2, GRAY = 3, DIM = 4;
-const BANK_LEFT = 52, BANK_WIDTH = 175, COLUMNS = 10, PROBE_PITCH = 15;
+const BANK_LEFT = 51, BANK_WIDTH = 182, COLUMNS = 10, PROBE_PITCH = 15;
 const ROW = { CPU: 87, LOAD: 109, RAM: 131, NET: 153, PING: 178 };
+const LABEL_COLOR = { CPU: P.ink, LOAD: P.amber, RAM: P.lilac, NET: P.mint, PING: P.sky };
 const DIGITS = [
   [14, 17, 19, 21, 25, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 2, 4, 8, 31],
   [30, 1, 1, 14, 1, 1, 30], [2, 6, 10, 18, 31, 2, 2], [31, 16, 16, 30, 1, 1, 30],
@@ -38,12 +40,13 @@ function columns(count) {
 
 function lamp(index, count, center, level) {
   const cols = columns(count);
-  const size = count <= 4 ? 17 : count <= 7 ? 15 : 13;
-  const pitch = cols <= 4 ? 26 : cols <= 7 ? 22 : 17;
-  const x = BANK_LEFT + Math.floor((BANK_WIDTH - (cols - 1) * pitch - size) / 2) + index % cols * pitch;
+  const size = count <= 4 ? 19 : count <= 7 ? 16 : 13;
+  const span = BANK_WIDTH - size;
+  const x = BANK_LEFT + (cols <= 1
+    ? Math.floor(span / 2)
+    : Math.round(index % cols * span / (cols - 1)));
   const y = center - Math.floor(size / 2);
-  rect(x, y, size, size, P.socket);
-  rect(x + 1, y + 1, size - 2, size - 2, P.leds[level]);
+  rect(x, y, size, size, P.leds[level]);
 }
 
 function level(value, fallback = GRAY) {
@@ -157,15 +160,17 @@ function drawPreview(state) {
 
   rect(0, 0, 240, 240, P.bg);
   drawTime(clockParts(elapsed));
-  rect(8, 74, 224, 158, P.line);
-  rect(9, 75, 222, 156, P.panel);
-  rect(48, 75, 1, 156, P.line);
-  rect(9, 167, 222, 1, P.line);
+  for (let x = 8; x < 233; x += 5) {
+    rect(x, 72, 1, 1, P.line);
+    rect(x, 167, 1, 1, P.line);
+  }
   ctx.font = '12px Silkscreen';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = P.dim;
-  for (const [name, y] of Object.entries(ROW)) ctx.fillText(name, 15, y);
+  for (const [name, y] of Object.entries(ROW)) {
+    ctx.fillStyle = LABEL_COLOR[name];
+    ctx.fillText(name, 10, y);
+  }
 
   devices.forEach((device, index) => {
     const status = level(device.s);
@@ -182,7 +187,7 @@ function drawPreview(state) {
     lamp(index, probes.length, y, level(point.v, probeLevel(point, index >= icmp.length)));
   });
   const footer = state.wifi !== 'connected' ? GRAY : state.bridge_valid && state.bridge_fresh ? GREEN : YELLOW;
-  rect(8, 234, 224, 2, P.leds[footer]);
+  rect(8, 234, 225, 2, P.leds[footer]);
 }
 
 function renderState(state) {
@@ -283,10 +288,13 @@ form.addEventListener('submit', async (event) => {
     return;
   }
   try {
-    const result = await fetchJson('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+    const newPassword = form.elements.webPassword.value;
+    const body = newPassword ? { ...payload, webPassword: newPassword } : payload;
+    const result = await fetchJson('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
     settings = { ...settings, ...payload };
+    form.elements.webPassword.value = '';
     setMessage(result.restart ? '已保存，设备正在重启' : '设置已保存');
-    await loadState();
+    if (!result.restart) await loadState();
   } catch (error) { setMessage(`保存失败：${error.message}`, true); }
 });
 

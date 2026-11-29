@@ -35,15 +35,16 @@
     <section>
       <div class="section-head title-row">
         <div><p class="eyebrow">SETTINGS</p><h2>设备设置</h2></div>
-        <span class="muted">保存网络设置后设备会重启</span>
+        <span class="muted">更改 WiFi 或管理密码后设备会重启</span>
       </div>
       <form id="settings">
         <fieldset>
-          <legend>网络</legend>
+          <legend>网络与登录</legend>
           <label>WiFi 名称<input name="wifiSSID" autocomplete="off" required></label>
           <label>WiFi 密码<input name="wifiPass" type="password" autocomplete="new-password" placeholder="留空或 *** 表示不修改"></label>
           <label>Beszel Bridge 地址<input name="bridgeUrl" type="url" required placeholder="http://192.168.1.1:8092/v1/snapshot"></label>
-          <p class="hint">只使用局域网 HTTP 地址。网页用户名为 admin，密码显示在设备配网屏幕。</p>
+          <label>管理密码<input name="webPassword" type="password" maxlength="64" autocomplete="new-password" placeholder="留空保留当前密码"></label>
+          <p class="hint">网页和固件更新使用 admin 和管理密码。配网热点沿用设备原始密码。</p>
         </fieldset>
 
         <fieldset>

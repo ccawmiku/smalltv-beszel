@@ -7,6 +7,14 @@ void Storage::begin() {
     LittleFS.begin();
 }
 
+bool Storage::validWebPassword(const String& password) {
+    if (password.isEmpty() || password.length() > 64) return false;
+    for (size_t i = 0; i < password.length(); ++i) {
+        if (password[i] < ' ' || password[i] > '~') return false;
+    }
+    return true;
+}
+
 void Storage::normalize(Settings& s) {
     if (s.refreshSec < 10) s.refreshSec = 10;
     if (s.refreshSec > 600) s.refreshSec = 600;
@@ -42,6 +50,8 @@ Settings Storage::load() {
 
     s.wifiSSID = doc["wifi_ssid"] | "";
     s.wifiPass = doc["wifi_pass"] | "";
+    s.webPassword = doc["web_password"] | "";
+    if (!validWebPassword(s.webPassword)) s.webPassword.clear();
     s.bridgeUrl = doc["bridge_url"] | "http://192.168.1.1:8092/v1/snapshot";
     s.refreshSec = doc["refresh_sec"] | DEFAULT_REFRESH_SEC;
     s.brightness = doc["brightness"] | DEFAULT_BRIGHTNESS;
@@ -60,6 +70,7 @@ void Storage::encode(JsonDocument& doc, const Settings& s) {
     doc["schema"] = "smalltv-beszel/1";
     doc["wifi_ssid"] = s.wifiSSID;
     doc["wifi_pass"] = s.wifiPass;
+    if (!s.webPassword.isEmpty()) doc["web_password"] = s.webPassword;
     doc["bridge_url"] = s.bridgeUrl;
     doc["refresh_sec"] = s.refreshSec;
     doc["brightness"] = s.brightness;

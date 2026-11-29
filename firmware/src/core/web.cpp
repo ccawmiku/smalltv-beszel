@@ -16,7 +16,7 @@ static Settings* pSettings = nullptr;
 static constexpr const char* WEB_USER = "admin";
 
 static bool requireAuth() {
-    if (server.authenticate(WEB_USER, mainDevicePassword())) return true;
+    if (server.authenticate(WEB_USER, mainWebPassword())) return true;
     server.requestAuthentication(BASIC_AUTH, "SmallTV Beszel");
     return false;
 }
@@ -134,6 +134,21 @@ static void handlePostSettings() {
     applyString(doc, "wifiSSID", updated.wifiSSID, false);
     applyString(doc, "wifiPass", updated.wifiPass, true);
     applyString(doc, "bridgeUrl", updated.bridgeUrl, false);
+    const JsonVariant webPassword = doc["webPassword"];
+    if (!webPassword.isNull()) {
+        if (!webPassword.is<const char*>()) {
+            sendError(400, "管理密码格式错误");
+            return;
+        }
+        const String candidate = webPassword.as<const char*>();
+        if (!candidate.isEmpty()) {
+            if (!Storage::validWebPassword(candidate)) {
+                sendError(400, "管理密码须为 1–64 个可打印 ASCII 字符");
+                return;
+            }
+            updated.webPassword = candidate;
+        }
+    }
     if (doc["refreshSec"].is<int>()) updated.refreshSec = doc["refreshSec"].as<int>();
     if (doc["brightness"].is<int>()) updated.brightness = doc["brightness"].as<int>();
     if (doc["tzMinutes"].is<int>()) updated.tzMinutes = doc["tzMinutes"].as<int>();
@@ -162,10 +177,11 @@ static void handlePostSettings() {
 
     const bool networkChanged = updated.wifiSSID != pSettings->wifiSSID
                              || updated.wifiPass != pSettings->wifiPass;
+    const bool webPasswordChanged = updated.webPassword != pSettings->webPassword;
     *pSettings = updated;
     mainSettingsChanged();
 
-    const bool restart = doc["_restart"] | networkChanged;
+    const bool restart = webPasswordChanged || (doc["_restart"] | networkChanged);
     JsonDocument reply;
     reply["ok"] = true;
     reply["restart"] = restart;
@@ -197,7 +213,9 @@ static void handleImport() {
     if (deserializeJson(doc, server.arg("plain")) || !doc.is<JsonObject>()
         || !doc["schema"].is<const char*>()
         || strcmp(doc["schema"].as<const char*>(), "smalltv-beszel/1") != 0
-        || !doc["wifi_ssid"].is<const char*>()) {
+        || !doc["wifi_ssid"].is<const char*>()
+        || (!doc["web_password"].isNull()
+            && (!doc["web_password"].is<const char*>() || !Storage::validWebPassword(doc["web_password"].as<const char*>())))) {
         sendError(400, "请使用本设备导出的设置备份");
         return;
     }
@@ -275,7 +293,7 @@ void Web::begin(Settings& settings) {
         if (!requireAuth()) return;
         server.send_P(200, "text/html; charset=utf-8", RECOVERY_PAGE);
     });
-    updater.setup(&server, "/update", WEB_USER, mainDevicePassword());
+    updater.setup(&server, "/update", WEB_USER, mainWebPassword());
     // ESP8266HTTPUpdateServer writes via Update.write(); its progress callback is
     // not guaranteed to fire. Keep OTA UI independent from upload timing.
 

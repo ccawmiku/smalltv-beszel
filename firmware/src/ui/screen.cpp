@@ -16,16 +16,13 @@ constexpr int MINUTES_X = 107;
 constexpr int CLOCK_TEXT_Y = 2;
 constexpr int COLON_X = 91;
 constexpr int DATE_X = 195;
-constexpr int FRAME_X = 8;
-constexpr int FRAME_Y = 74;
-constexpr int FRAME_W = 224;
-constexpr int FRAME_H = 158;
+constexpr int EDGE_X = 8;
+constexpr int EDGE_W = 225;
+constexpr int CLOCK_RULE_Y = 72;
 constexpr int PROBE_RULE_Y = 167;
 
 // Beszel green, yellow, red and muted LEDs, converted to RGB565.
 constexpr uint16_t LED_COLORS[] = {0x262B, 0xED81, 0xEA28, 0x6B8F, 0x0923};
-constexpr uint16_t PANEL_BG = 0x0841;
-constexpr uint16_t SOCKET = 0x18C4;
 
 tm s_lastClock{};
 bool s_lastTimeValid = false;
@@ -103,31 +100,30 @@ void paintClock(bool valid, const tm& local) {
     paintColon(valid && local.tm_sec % 2 == 0);
 }
 
-void paintLabel(const char* text, int y) {
+void paintLabel(const char* text, int y, uint16_t color) {
     tft.setTextDatum(ML_DATUM);
-    tft.setTextColor(Theme::INK_DIM, PANEL_BG);
-    tft.drawString(text, 15, y);
+    tft.setTextColor(color, Theme::BG);
+    tft.drawString(text, 10, y);
 }
 
-void paintFrame() {
-    tft.fillRect(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, PANEL_BG);
-    tft.drawRect(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, Theme::LINE);
-    tft.drawFastVLine(48, FRAME_Y + 1, FRAME_H - 2, Theme::LINE);
-    tft.drawFastHLine(FRAME_X + 1, PROBE_RULE_Y, FRAME_W - 2, Theme::LINE);
+void paintLabelsAndRules() {
+    for (int x = EDGE_X; x < EDGE_X + EDGE_W; x += 5) {
+        tft.drawPixel(x, CLOCK_RULE_Y, Theme::LINE);
+        tft.drawPixel(x, PROBE_RULE_Y, Theme::LINE);
+    }
     Display::useFont("Silkscreen-12");
-    paintLabel("CPU", Lamps::CpuY);
-    paintLabel("LOAD", Lamps::LoadY);
-    paintLabel("RAM", Lamps::RamY);
-    paintLabel("NET", Lamps::NetY);
-    paintLabel("PING", Lamps::ProbeY);
+    paintLabel("CPU", Lamps::CpuY, Theme::INK);
+    paintLabel("LOAD", Lamps::LoadY, Theme::AMBER);
+    paintLabel("RAM", Lamps::RamY, Theme::LILAC);
+    paintLabel("NET", Lamps::NetY, Theme::MINT);
+    paintLabel("PING", Lamps::ProbeY, Theme::SKY);
 }
 
 void paintLamp(int index, int count, int center, uint8_t level) {
     const int x = Lamps::x(index, count);
     const int y = Lamps::y(center, count);
     const int size = Lamps::size(count);
-    tft.drawRect(x, y, size, size, SOCKET);
-    tft.fillRect(x + 1, y + 1, size - 2, size - 2, LED_COLORS[level]);
+    tft.fillRect(x, y, size, size, LED_COLORS[level]);
 }
 
 void paintAnimated(const BeszelSnapshot& snapshot, uint32_t nowMs, bool force) {
@@ -148,9 +144,10 @@ void paintAnimated(const BeszelSnapshot& snapshot, uint32_t nowMs, bool force) {
 }
 
 void paintDeviceGroups(const BeszelSnapshot& snapshot, uint32_t nowMs) {
-    // Only the lamp interiors can change after the frame and labels are drawn.
-    tft.fillRect(Lamps::BankLeft, FRAME_Y + 1, Lamps::BankWidth, PROBE_RULE_Y - FRAME_Y - 1, PANEL_BG);
-    tft.fillRect(Lamps::BankLeft, PROBE_RULE_Y + 1, Lamps::BankWidth, FRAME_Y + FRAME_H - PROBE_RULE_Y - 2, PANEL_BG);
+    tft.fillRect(Lamps::BankLeft, CLOCK_RULE_Y + 1, Lamps::BankWidth,
+                 PROBE_RULE_Y - CLOCK_RULE_Y - 1, Theme::BG);
+    tft.fillRect(Lamps::BankLeft, PROBE_RULE_Y + 1, Lamps::BankWidth,
+                 Lamps::FooterY - PROBE_RULE_Y - 1, Theme::BG);
 
     for (int i = 0; i < snapshot.deviceCount; ++i) {
         const BeszelDeviceSquare& device = snapshot.devices[i];
@@ -174,7 +171,7 @@ void paintDeviceGroups(const BeszelSnapshot& snapshot, uint32_t nowMs) {
 
 void paintFooter(bool fresh, bool wifiConnected) {
     const uint8_t level = !wifiConnected ? Lamps::Gray : fresh ? Lamps::Green : Lamps::Yellow;
-    tft.fillRect(FRAME_X, Lamps::FooterY, FRAME_W, 2, LED_COLORS[level]);
+    tft.fillRect(EDGE_X, Lamps::FooterY, EDGE_W, 2, LED_COLORS[level]);
     s_lastFresh = fresh;
     s_lastWifi = wifiConnected;
 }
@@ -183,7 +180,7 @@ void paintFooter(bool fresh, bool wifiConnected) {
 void Screen::draw(const Settings& settings, const BeszelSnapshot& snapshot,
                   uint32_t nowMs, bool wifiConnected) {
     Display::clear();
-    paintFrame();
+    paintLabelsAndRules();
     s_lastClock = {};
     s_lastTimeValid = LocalClock::read(time(nullptr), settings.tzMinutes, s_lastClock);
     paintClock(s_lastTimeValid, s_lastClock);

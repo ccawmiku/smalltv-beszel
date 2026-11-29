@@ -25,8 +25,11 @@ assert 'MAX_BRIDGE_BYTES = 8192' in beszel
 assert 'bridge size rejected' in beszel
 
 web = read('core/web.cpp')
-assert 'server.authenticate(WEB_USER, mainDevicePassword())' in web
-assert 'updater.setup(&server, "/update", WEB_USER, mainDevicePassword())' in web
+assert 'server.authenticate(WEB_USER, mainWebPassword())' in web
+assert 'updater.setup(&server, "/update", WEB_USER, mainWebPassword())' in web
+assert 'webPasswordChanged ||' in web
+settings_response = web.split('static void settingsDoc(', 1)[1].split('static void handleState()', 1)[0]
+assert 'webPassword' not in settings_response and 'web_password' not in settings_response
 for route in ('/api/state', '/api/settings', '/api/export', '/api/import', '/api/reboot'):
     assert route in web
 assert 'Never stream the raw config file' in web
@@ -38,5 +41,6 @@ assert 'Old glimmer configurations are never imported' in storage
 main = read('main.cpp')
 assert 'WiFi.softAP(mainSetupApSsid(), mainDevicePassword());' in main
 assert 'mainDevicePassword' in main
+assert 'g_settings.webPassword.isEmpty() ? mainDevicePassword() : g_settings.webPassword.c_str()' in main
 
 print('security/redraw guards: passed')
