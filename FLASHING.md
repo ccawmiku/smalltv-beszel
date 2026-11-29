@@ -35,6 +35,8 @@ curl --fail -u 'admin:DEVICE_PASSWORD' -F 'filesystem=@littlefs.bin' http://192.
 
 如果设备已进入配网热点，将地址改为 `192.168.4.1`。
 
+GitHub Actions 会在上传产物前检查镜像、SHA-256、串口布局及本说明与构建清单中的网页刷写顺序。
+
 ## 备份
 
 旧 `glimmer` 配置和备份不会被新固件读取。首次从旧固件刷入后设备进入 WPA2 配网热点，后续文件系统和设置在热点内完成。新固件只接受 `smalltv-beszel/1` schema。

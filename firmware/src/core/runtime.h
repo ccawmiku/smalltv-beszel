@@ -13,4 +13,3 @@ int mainLastBridgeHttp();
 const BeszelSnapshot* mainBeszelSnapshot();
 void mainTriggerRefresh();
 void mainSettingsChanged();
-void mainApplyTimezone(int16_t tzMinutes);

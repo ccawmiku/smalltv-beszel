@@ -12,6 +12,10 @@ void Storage::normalize(Settings& s) {
     if (s.refreshSec > 600) s.refreshSec = 600;
     if (s.brightness < 5) s.brightness = 5;
     if (s.brightness > 100) s.brightness = 100;
+    if (s.nightBrightness < 5) s.nightBrightness = 5;
+    if (s.nightBrightness > 100) s.nightBrightness = 100;
+    if (s.nightStart >= 1440) s.nightStart = Settings{}.nightStart;
+    if (s.nightEnd >= 1440) s.nightEnd = Settings{}.nightEnd;
     if (s.tzMinutes < -720) s.tzMinutes = -720;
     if (s.tzMinutes > 840) s.tzMinutes = 840;
     if (s.bridgeUrl.length() > 160) s.bridgeUrl.remove(160);
@@ -42,14 +46,17 @@ Settings Storage::load() {
     s.refreshSec = doc["refresh_sec"] | DEFAULT_REFRESH_SEC;
     s.brightness = doc["brightness"] | DEFAULT_BRIGHTNESS;
     s.tzMinutes = doc["tz_minutes"] | DEFAULT_TZ_MINUTES;
+    s.nightEnabled = doc["night_enabled"] | s.nightEnabled;
+    s.nightStart = doc["night_start"] | s.nightStart;
+    s.nightEnd = doc["night_end"] | s.nightEnd;
+    s.nightBrightness = doc["night_brightness"] | s.nightBrightness;
     s.invertDisplay = doc["invert_display"] | true;
     s.showTemperature = doc["show_temperature"] | true;
     Storage::normalize(s);
     return s;
 }
 
-bool Storage::save(const Settings& s) {
-    JsonDocument doc;
+void Storage::encode(JsonDocument& doc, const Settings& s) {
     doc["schema"] = "smalltv-beszel/1";
     doc["wifi_ssid"] = s.wifiSSID;
     doc["wifi_pass"] = s.wifiPass;
@@ -57,9 +64,17 @@ bool Storage::save(const Settings& s) {
     doc["refresh_sec"] = s.refreshSec;
     doc["brightness"] = s.brightness;
     doc["tz_minutes"] = s.tzMinutes;
+    doc["night_enabled"] = s.nightEnabled;
+    doc["night_start"] = s.nightStart;
+    doc["night_end"] = s.nightEnd;
+    doc["night_brightness"] = s.nightBrightness;
     doc["invert_display"] = s.invertDisplay;
     doc["show_temperature"] = s.showTemperature;
+}
 
+bool Storage::save(const Settings& s) {
+    JsonDocument doc;
+    encode(doc, s);
     File f = LittleFS.open("/config.tmp", "w");
     if (!f) return false;
     const size_t n = serializeJson(doc, f);

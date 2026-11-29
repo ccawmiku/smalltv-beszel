@@ -13,7 +13,9 @@ def read(path):
 screen = read('ui/screen.cpp')
 assert 'tft.fillRect(TIME_X, TIME_Y, TIME_W, TIME_H, Theme::BG);' in screen
 assert 'Display::useFont("VT323-86")' in screen
-assert 'paintDeviceGroups(snapshot);' in screen
+assert 'paintDeviceGroups(snapshot, nowMs);' in screen
+tick = screen.split('void Screen::tick(', 1)[1]
+assert 'Display::clear()' not in tick and 'tft.fillScreen(' not in tick
 
 beszel = read('data/beszel.cpp')
 assert 'if (!isfinite(f) || f < 0) return -1;' in beszel

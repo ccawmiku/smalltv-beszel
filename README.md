@@ -1,17 +1,18 @@
-# SmallTV Beszel v0.2
+# SmallTV Beszel v0.3
 
-GeekMagic SmallTV-Ultra 的单屏时钟与 Beszel 多设备摘要固件。主屏使用 VT323-86 时间、统一尺寸的五组像素方块和网络监控状态，不包含画廊、额度、天气、轮播或多页面。
+GeekMagic SmallTV-Ultra 的单屏时钟与 Beszel 多设备摘要固件。主屏使用 VT323-86 时间、上下排布的月日和交换机风格灯阵。
 
 ```text
-             20:48
-────────────────────────────────────
-DEV   ■ ■ ■ ■ ■ ■
-LOAD  ■ ■ ■ ■ ■ ■
-RAM   ■ ■ ■ ■ ■ ■
-────────────────────────────────────
-ICMP  ▣ ▣ ▣ ▣
-TCP   ▣ ▣ ▣ ▣
-────────────────────────────────────
+    20:48            11
+                     29
+┌──────────────────────┐
+│ CPU    ■ ■ ■ ■ ■ ■   │
+│ LOAD   ■ ■ ■ ■ ■ ■   │
+│ RAM    ■ ■ ■ ■ ■ ■   │
+│ NET    ■ ■ ■ ■ ■ ■   │
+├──────────────────────┤
+│ PING   ■ ■ ■ ■ ■ ■   │
+└──────────────────────┘
 ```
 
 ## 组成
@@ -31,16 +32,17 @@ SmallTV ESP8266 --HTTP LAN--> Beszel Bridge:8092 --PocketBase auth--> Beszel Hub
 
 方块语义：
 
-- DEV：绿色在线、黄色警告、灰色离线。
-- LOAD：设备 CPU/内存/磁盘中的最高资源压力，绿/黄/红分级。
-- RAM：内存占用，绿/黄/红分级。
-- ICMP/TCP：每个方块上半为丢包、下半为延迟。
+- CPU、LOAD、RAM 和 NET 按设备名称从左到右固定对齐，最多显示 10 台。待连接黄、离线红、暂停或未知灰。
+- 在线 CPU 灯在 0–15% 常绿，16–40% 慢速绿闪，41–75% 绿闪，76–90% 黄闪，91–100% 红闪。后面三档采用相同节奏。
+- LOAD 取 CPU、内存和磁盘占用率中的最大值，RAM 使用内存占用率；65% 开始黄灯，90% 开始红灯。
+- NET 仅用绿色闪烁表示上传和下载的合计速率，达到 1 Mbps 时节奏稍快，零流量熄暗，数据缺失时灰显。
+- PING 的 ICMP 和 TCP 探测各用一盏实心方灯，颜色取延迟和丢包中较严重的一项。
 
 设备网页、OTA 和配网热点都启用认证：用户名固定为 `admin`，密码由设备工厂 MAC 生成并显示在配网屏幕。不要把该密码或设置备份提交到仓库。
 
 ## 时间渲染
 
-时间使用上游 glimmer 的 `VT323-86` VLW 字体。字体版本缺失时保留内置像素数字作为迁移兜底；正式文件系统更新后使用 VT323。分钟变化时清空整个时间矩形并重画，避免分段槽位产生叠层。
+时间默认使用 UTC+8（+480 分钟）。红色冒号每秒交替亮灭，右侧上月下日。可在设备管理页设置常规亮度、夜间开始与结束时间、夜间亮度。时段按设备时区计算，支持跨午夜，夜间模式默认关闭。
 
 ## 构建
 
@@ -51,6 +53,7 @@ python -m platformio run -e nodemcuv2
 python -m platformio run -e nodemcuv2 -t buildfs
 cd ..
 python tools/package.py
+python tools/verify_package.py
 ```
 
 产物在 `dist/`。
@@ -83,7 +86,7 @@ go test ./...
 http://192.168.1.1:8092/v1/snapshot
 ```
 
-Bridge 不加入 Cloudflare Tunnel，不暴露到公网。`/v1/snapshot` schema 2 同时返回完整设备摘要、ICMP/TCP 监控以及前两台 legacy hosts。
+Bridge 限于局域网。`/v1/snapshot` schema 2 同时返回设备摘要、ICMP/TCP 监控以及前两台 legacy hosts。更新 Bridge 后，新版灯阵可读取每台设备的 CPU 和流量。连接旧版 schema 2 Bridge 时，缺少的 CPU 和 NET 指标显示灰灯。
 
 ## 许可与来源
 

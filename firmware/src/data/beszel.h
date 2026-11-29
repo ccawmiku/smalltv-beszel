@@ -1,19 +1,23 @@
 #pragma once
 #include <Arduino.h>
 
-static constexpr int BESZEL_MAX_DEVICES = 30;
+static constexpr int BESZEL_MAX_DEVICES = 10;
 static constexpr int BESZEL_MAX_NETWORK_ITEMS = 16;
 
 // Visual levels: 0=green, 1=yellow, 2=red/gray, 3=unknown.
 struct BeszelDeviceSquare {
-    uint8_t status = 3;  // green/yellow/gray
+    uint8_t status = 3;  // online/pending/down/paused or unknown
     uint8_t load = 3;    // green/yellow/red
     uint8_t ram = 3;     // green/yellow/red
+    int16_t cpu = -1;
+    int64_t netBPS = -1;
 };
 
 struct BeszelNetworkPoint {
-    int16_t loss = -1;     // percent, -1 missing
-    int16_t latency = -1;  // milliseconds, -1 missing
+    float loss = -1;       // percent, -1 missing
+    int32_t latency = -1;  // milliseconds, -1 missing
+    bool available = false;
+    uint8_t level = 3;
 };
 
 struct BeszelSnapshot {

@@ -1,12 +1,14 @@
 #include "web.h"
 #include <LittleFS.h>
 #include "config.h"
+#include "local_clock.h"
 #include "runtime.h"
 #include "display.h"
 #include <ESP8266HTTPUpdateServer.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266WiFi.h>
 #include <time.h>
+#include <sys/time.h>
 
 static ESP8266WebServer server(80);
 static ESP8266HTTPUpdateServer updater;
@@ -41,6 +43,10 @@ static void settingsDoc(JsonDocument& doc, const Settings& s, bool masked) {
     doc["refreshSec"] = s.refreshSec;
     doc["brightness"] = s.brightness;
     doc["tzMinutes"] = s.tzMinutes;
+    doc["nightEnabled"] = s.nightEnabled;
+    doc["nightStart"] = s.nightStart;
+    doc["nightEnd"] = s.nightEnd;
+    doc["nightBrightness"] = s.nightBrightness;
     doc["invertDisplay"] = s.invertDisplay;
     doc["showTemperature"] = s.showTemperature;
 }
@@ -64,9 +70,12 @@ static void handleState() {
     doc["bridge_error"] = snapshot->error;
     doc["bridge_age_s"] = snapshot->valid ? (millis() - snapshot->fetchedAtMs) / 1000UL : 0;
 
-    const time_t now = time(nullptr);
-    doc["time_synced"] = now > 1000000000L;
-    doc["epoch"] = (uint32_t)now;
+    timeval utc{};
+    gettimeofday(&utc, nullptr);
+    doc["time_synced"] = utc.tv_sec > LocalClock::MIN_EPOCH;
+    doc["epoch"] = static_cast<uint32_t>(utc.tv_sec);
+    doc["epoch_ms"] = static_cast<uint64_t>(utc.tv_sec) * 1000 + utc.tv_usec / 1000;
+    doc["uptime_ms"] = millis();
     JsonObject devices = doc["devices"].to<JsonObject>();
     devices["total"] = snapshot->totalDevices;
     devices["online"] = snapshot->onlineDevices;
@@ -78,21 +87,22 @@ static void handleState() {
         item["s"] = snapshot->devices[i].status;
         item["l"] = snapshot->devices[i].load;
         item["r"] = snapshot->devices[i].ram;
+        item["c"] = snapshot->devices[i].cpu;
+        item["b"] = snapshot->devices[i].netBPS;
     }
 
     JsonObject network = doc["network"].to<JsonObject>();
-    JsonArray icmp = network["icmp"].to<JsonArray>();
-    for (uint8_t i = 0; i < snapshot->icmpCount; ++i) {
-        JsonObject item = icmp.add<JsonObject>();
-        item["loss"] = snapshot->icmp[i].loss;
-        item["latency"] = snapshot->icmp[i].latency;
-    }
-    JsonArray tcp = network["tcp"].to<JsonArray>();
-    for (uint8_t i = 0; i < snapshot->tcpCount; ++i) {
-        JsonObject item = tcp.add<JsonObject>();
-        item["loss"] = snapshot->tcp[i].loss;
-        item["latency"] = snapshot->tcp[i].latency;
-    }
+    const auto addProbes = [](JsonArray items, const BeszelNetworkPoint* probes, uint8_t count) {
+        for (uint8_t i = 0; i < count; ++i) {
+            JsonObject item = items.add<JsonObject>();
+            item["loss"] = probes[i].loss;
+            item["latency"] = probes[i].latency;
+            item["ok"] = probes[i].available;
+            item["v"] = probes[i].level;
+        }
+    };
+    addProbes(network["icmp"].to<JsonArray>(), snapshot->icmp, snapshot->icmpCount);
+    addProbes(network["tcp"].to<JsonArray>(), snapshot->tcp, snapshot->tcpCount);
     sendJson(doc);
 }
 
@@ -127,9 +137,23 @@ static void handlePostSettings() {
     if (doc["refreshSec"].is<int>()) updated.refreshSec = doc["refreshSec"].as<int>();
     if (doc["brightness"].is<int>()) updated.brightness = doc["brightness"].as<int>();
     if (doc["tzMinutes"].is<int>()) updated.tzMinutes = doc["tzMinutes"].as<int>();
+    if (doc["nightEnabled"].is<bool>()) updated.nightEnabled = doc["nightEnabled"].as<bool>();
+    if (doc["nightStart"].is<uint16_t>() && doc["nightStart"].as<uint16_t>() < 1440) {
+        updated.nightStart = doc["nightStart"].as<uint16_t>();
+    }
+    if (doc["nightEnd"].is<uint16_t>() && doc["nightEnd"].as<uint16_t>() < 1440) {
+        updated.nightEnd = doc["nightEnd"].as<uint16_t>();
+    }
+    if (doc["nightBrightness"].is<int>()) {
+        updated.nightBrightness = constrain(doc["nightBrightness"].as<int>(), 5, 100);
+    }
     if (doc["invertDisplay"].is<bool>()) updated.invertDisplay = doc["invertDisplay"].as<bool>();
     if (doc["showTemperature"].is<bool>()) updated.showTemperature = doc["showTemperature"].as<bool>();
     Storage::normalize(updated);
+    if (updated.nightEnabled && updated.nightStart == updated.nightEnd) {
+        sendError(400, "夜间模式的开始时间和结束时间需要不同");
+        return;
+    }
 
     if (!Storage::save(updated)) {
         sendError(500, "设置保存失败");
@@ -139,9 +163,6 @@ static void handlePostSettings() {
     const bool networkChanged = updated.wifiSSID != pSettings->wifiSSID
                              || updated.wifiPass != pSettings->wifiPass;
     *pSettings = updated;
-    Display::setInvert(updated.invertDisplay);
-    Display::setBrightness(updated.brightness);
-    mainApplyTimezone(updated.tzMinutes);
     mainSettingsChanged();
 
     const bool restart = doc["_restart"] | networkChanged;
@@ -161,15 +182,7 @@ static void handleExport() {
     // Never stream the raw config file: it may contain stale fields from an old
     // project. Export only the current normalized schema and current values.
     JsonDocument doc;
-    doc["schema"] = "smalltv-beszel/1";
-    doc["wifi_ssid"] = pSettings->wifiSSID;
-    doc["wifi_pass"] = pSettings->wifiPass;
-    doc["bridge_url"] = pSettings->bridgeUrl;
-    doc["refresh_sec"] = pSettings->refreshSec;
-    doc["brightness"] = pSettings->brightness;
-    doc["tz_minutes"] = pSettings->tzMinutes;
-    doc["invert_display"] = pSettings->invertDisplay;
-    doc["show_temperature"] = pSettings->showTemperature;
+    Storage::encode(doc, *pSettings);
 
     String out;
     serializeJson(doc, out);
@@ -247,6 +260,7 @@ static bool serveStatic(const String& uri) {
     if (!file) return false;
     const char* type = path.endsWith(".js") ? "application/javascript"
                      : path.endsWith(".css") ? "text/css"
+                     : path.endsWith(".ttf") ? "font/ttf"
                      : "text/html; charset=utf-8";
     server.sendHeader("Cache-Control", "no-cache");
     server.streamFile(file, type);

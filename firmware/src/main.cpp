@@ -7,6 +7,7 @@
 #include "runtime.h"
 #include "storage.h"
 #include "display.h"
+#include "local_clock.h"
 #include "web.h"
 #include "beszel.h"
 #include "screen.h"
@@ -49,14 +50,18 @@ static void initDeviceIdentity() {
              "smalltv-beszel-%02x%02x", mac[4], mac[5]);
 }
 
-void mainApplyTimezone(int16_t tzMinutes) {
-    const int posixMinutes = -tzMinutes;
-    char tz[20];
-    snprintf(tz, sizeof(tz), "UTC%c%d:%02d",
-             posixMinutes < 0 ? '-' : '+',
-             abs(posixMinutes) / 60, abs(posixMinutes) % 60);
-    setenv("TZ", tz, 1);
-    tzset();
+static void updateBrightness() {
+    static uint8_t previous = 0;
+    uint8_t brightness = g_settings.brightness;
+    tm local{};
+    if (g_settings.nightEnabled && LocalClock::read(time(nullptr), g_settings.tzMinutes, local)
+        && LocalClock::inNightWindow(local.tm_hour * 60 + local.tm_min, g_settings.nightStart, g_settings.nightEnd)) {
+        brightness = g_settings.nightBrightness;
+    }
+    if (brightness != previous) {
+        Display::setBrightness(brightness);
+        previous = brightness;
+    }
 }
 
 static bool tryConnect() {
@@ -137,7 +142,7 @@ void setup() {
 
     Storage::begin();
     g_settings = Storage::load();
-    Display::setBrightness(g_settings.brightness);
+    updateBrightness();
     Display::setInvert(g_settings.invertDisplay);
 
     Display::drawSplash("connecting wifi");
@@ -146,9 +151,9 @@ void setup() {
     } else {
         MDNS.begin(MDNS_HOSTNAME);
         Display::drawSplash("syncing time");
-        mainApplyTimezone(g_settings.tzMinutes);
         configTime(0, 0, "ntp.aliyun.com", "ntp.tencent.com", "pool.ntp.org");
-        for (int i = 0; i < 20 && time(nullptr) < 1000000000L; ++i) delay(250);
+        for (int i = 0; i < 20 && time(nullptr) <= LocalClock::MIN_EPOCH; ++i) delay(250);
+        updateBrightness();
     }
 
     Web::begin(g_settings);
@@ -156,6 +161,7 @@ void setup() {
     if (!g_apMode) {
         Display::drawSplash("fetching beszel");
         fetchBeszel();
+        updateBrightness();
         drawSingleScreen();
     }
 }
@@ -196,23 +202,22 @@ void loop() {
     }
 
     static uint32_t lastNtpRetry = 0;
-    if (!g_apMode && time(nullptr) < 1000000000L && now - lastNtpRetry >= 10000) {
+    if (!g_apMode && time(nullptr) <= LocalClock::MIN_EPOCH && now - lastNtpRetry >= 10000) {
         lastNtpRetry = now;
         configTime(0, 0, "ntp.aliyun.com", "ntp.tencent.com", "pool.ntp.org");
     }
 
-    if (!g_apMode && g_settingsDirty) {
+    if (g_settingsDirty) {
         g_settingsDirty = false;
-        mainApplyTimezone(g_settings.tzMinutes);
         Display::setInvert(g_settings.invertDisplay);
-        Display::setBrightness(g_settings.brightness);
-        drawSingleScreen();
     }
 
     static uint32_t lastTick = 0;
-    if (!g_apMode && now - lastTick >= 1000) {
-        lastTick = now;
-        Screen::tick(g_settings, g_snapshot, now, mainWifiConnected());
+    const uint32_t tickTime = millis();
+    if (tickTime - lastTick >= 50) {
+        lastTick = tickTime;
+        updateBrightness();
+        if (!g_apMode) Screen::tick(g_settings, g_snapshot, tickTime, mainWifiConnected());
     }
 
     delay(10);

@@ -3,11 +3,22 @@ const form = $('#settings');
 const preview = $('#preview');
 const ctx = preview.getContext('2d');
 const P = {
-  bg:'#000000', ink:'#fff8e8', dim:'#d8cdb8', muted:'#8a7f96', line:'#34293f',
-  green:'#8fe574', yellow:'#ffd23f', red:'#ff5247', blue:'#54b6ff'
+  bg:'#000000', ink:'#fff8e8', dim:'#d8cdb8', line:'#34293f', amber:'#ffd23f', colon:'#ff5247',
+  panel:'#080808', socket:'#181820', leds:['#22c55e', '#eab308', '#ef4444', '#6b7280', '#082418']
 };
+const GREEN = 0, YELLOW = 1, RED = 2, GRAY = 3, DIM = 4;
+const BANK_LEFT = 52, BANK_WIDTH = 175, COLUMNS = 10, PROBE_PITCH = 15;
+const ROW = { CPU: 87, LOAD: 109, RAM: 131, NET: 153, PING: 178 };
+const DIGITS = [
+  [14, 17, 19, 21, 25, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 2, 4, 8, 31],
+  [30, 1, 1, 14, 1, 1, 30], [2, 6, 10, 18, 31, 2, 2], [31, 16, 16, 30, 1, 1, 30],
+  [14, 16, 16, 30, 17, 17, 14], [31, 1, 2, 4, 8, 8, 8], [14, 17, 17, 14, 17, 17, 14],
+  [14, 17, 17, 15, 1, 1, 14]
+];
 let settings = null;
 let latestState = null;
+let stateReceivedAt = 0;
+let clockFontReady = false;
 
 function setMessage(text, error = false) {
   const el = $('#message');
@@ -17,174 +28,172 @@ function setMessage(text, error = false) {
 
 function rect(x, y, w, h, color) {
   ctx.fillStyle = color;
-  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  ctx.fillRect(x, y, w, h);
 }
 
-function dotted(y) {
-  for (let x = 10; x < 230; x += 5) rect(x, y, 1, 1, P.line);
+function lamp(index, count, center, level) {
+  const cols = Math.min(count, COLUMNS);
+  const size = count <= 4 ? 17 : count <= 7 ? 15 : 13;
+  const pitch = count <= 4 ? 26 : count <= 7 ? 22 : 17;
+  const x = BANK_LEFT + Math.floor((BANK_WIDTH - (cols - 1) * pitch - size) / 2) + index % COLUMNS * pitch;
+  const y = center - Math.floor(size / 2);
+  rect(x, y, size, size, P.socket);
+  rect(x + 1, y + 1, size - 2, size - 2, P.leds[level]);
 }
 
-function stateLevelColor(level, status = false) {
-  if (level === 0) return P.green;
-  if (level === 1) return P.yellow;
-  if (level === 2) return status ? P.muted : P.red;
-  return P.muted;
+function level(value, fallback = GRAY) {
+  return Number.isInteger(value) && value >= GREEN && value <= GRAY ? value : fallback;
 }
 
-function lossColor(loss) {
-  if (loss == null || loss < 0) return P.muted;
-  if (loss > 2) return P.red;
-  if (loss > 0) return P.yellow;
-  return P.green;
+function lit(now, halfPeriod) {
+  return Math.floor(now / halfPeriod) % 2 === 0;
 }
 
-function latencyColor(ms) {
-  if (ms == null || ms < 0) return P.muted;
-  if (ms > 150) return P.red;
-  if (ms > 80) return P.yellow;
-  return P.green;
+function cpuLevel(status, percent, now) {
+  if (status !== GREEN) return status;
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return GRAY;
+  if (percent <= 15) return GREEN;
+  if (!lit(now, percent <= 40 ? 1000 : 600)) return DIM;
+  if (percent > 90) return RED;
+  if (percent > 75) return YELLOW;
+  return GREEN;
+}
+
+function netLevel(status, bytesPerSecond, now) {
+  if (status !== GREEN || !Number.isFinite(bytesPerSecond) || bytesPerSecond < 0) return GRAY;
+  if (bytesPerSecond === 0) return DIM;
+  return lit(now, bytesPerSecond < 125000 ? 1000 : 600) ? GREEN : DIM;
+}
+
+function probeLevel(point, tcp) {
+  const loss = point.loss ?? -1;
+  const latency = point.latency ?? -1;
+  const available = point.ok ?? (latency > 0 || loss > 0);
+  if (!available || (latency <= 0 && loss <= 0)) return GRAY;
+  if (loss > 20 || latency > (tcp ? 2000 : 500)) return RED;
+  if (loss > 0 || latency > (tcp ? 500 : 100)) return YELLOW;
+  return latency > 0 && loss === 0 ? GREEN : GRAY;
 }
 
 function fallbackDevices(state) {
-  const hosts = state?.hosts || [];
-  return hosts.map(h => {
-    const loadValue = Math.max(h.cpu ?? -1, h.mem ?? -1, h.disk ?? -1);
+  const resourceLevel = (value) => value < 0 ? GRAY : value >= 90 ? RED : value >= 65 ? YELLOW : GREEN;
+  return (state?.hosts || []).map(h => {
+    const status = String(h.status).toLowerCase();
     return {
-      s: String(h.status).toLowerCase() === 'up' ? 0 : 2,
-      l: loadValue < 0 ? 3 : loadValue >= 80 ? 2 : loadValue >= 60 ? 1 : 0,
-      r: h.mem == null || h.mem < 0 ? 3 : h.mem >= 80 ? 2 : h.mem >= 60 ? 1 : 0
+      s: ['up','online'].includes(status) ? GREEN
+        : ['down','offline'].includes(status) ? RED
+        : ['pending','warn','warning','degraded'].includes(status) ? YELLOW : GRAY,
+      l: resourceLevel(Math.max(h.cpu ?? -1, h.mem ?? -1, h.disk ?? -1)),
+      r: resourceLevel(h.mem ?? -1),
+      c: h.cpu
     };
   });
 }
 
-function normalizeLevel(value, fallback = 3) {
-  const level = Number(value);
-  return Number.isInteger(level) && level >= 0 && level <= 3 ? level : fallback;
+function clockParts(elapsed) {
+  const epoch = latestState?.epoch_ms ?? (latestState?.epoch || 0) * 1000;
+  if (!latestState?.time_synced && epoch <= 1000000000000) return null;
+  const offset = settings?.tzMinutes ?? 480;
+  return new Date(epoch + elapsed + offset * 60000);
 }
 
-function getData(state) {
-  const devices = state?.devices?.items?.length
-    ? state.devices.items.map(x => ({ s: normalizeLevel(x.s), l: normalizeLevel(x.l), r: normalizeLevel(x.r) }))
-    : fallbackDevices(state);
-  const icmp = state?.network?.icmp || [];
-  const tcp = state?.network?.tcp || [];
-  return { devices, icmp, tcp };
-}
+const twoDigits = (value) => String(value).padStart(2, '0');
 
-function layout(n, maxSize) {
-  const left = 70, width = 160, height = 22;
-  if (!n) return [];
-  let best = null;
-  for (let rows = 1; rows <= Math.min(n, height); rows++) {
-    const cols = Math.ceil(n / rows);
-    const size = Math.min(maxSize, Math.floor((height - (rows - 1)) / rows), Math.floor((width - (cols - 1)) / cols));
-    if (size < 1) continue;
-    const score = size * 100 - rows;
-    if (!best || score > best.score) best = { rows, cols, size, score };
-  }
-  if (!best) return [];
-  const { rows, size } = best;
-  const areaHeight = rows === 1 ? size : height;
-  const top = Math.floor((height - areaHeight) / 2);
-  const out = [];
-  let remaining = n;
-  for (let row = 0; row < rows; row++) {
-    const inRow = Math.ceil(remaining / (rows - row));
-    const yy = top + (rows === 1 ? 0 : Math.round(row * (areaHeight - size) / (rows - 1)));
-    for (let col = 0; col < inRow; col++) {
-      const x = left + (inRow === 1 ? Math.floor((width - size) / 2) : Math.round(col * (width - size) / (inRow - 1)));
-      out.push({ x, y: yy, size });
-    }
-    remaining -= inRow;
-  }
-  return out;
-}
-
-function sharedSize(data) {
-  const densest = Math.max(data.devices.length, data.icmp.length, data.tcp.length);
-  return layout(densest, 19)[0]?.size || 1;
-}
-
-function drawBlocks(values, y, size, split = false) {
-  const boxes = layout(values.length, size);
-  boxes.forEach((b, index) => {
-    const xx = b.x, yy = y + b.y;
-    if (split) {
-      const top = Math.floor((b.size - 1) / 2);
-      if (top < 1) rect(xx, yy, b.size, b.size, lossColor(values[index].loss));
-      else {
-        rect(xx, yy, b.size, top, lossColor(values[index].loss));
-        rect(xx, yy + top + 1, b.size, b.size - top - 1, latencyColor(values[index].latency));
+function paintNumber(value, x, y, color, scale = 3) {
+  for (const digit of value == null ? '--' : twoDigits(value)) {
+    const rows = digit === '-' ? [0, 0, 0, 31, 0, 0, 0] : DIGITS[Number(digit)];
+    rows.forEach((bits, row) => {
+      for (let col = 0; col < 5; col++) {
+        if (bits & (1 << (4 - col))) rect(x + col * scale, y + row * scale, scale, scale, color);
       }
-    } else {
-      const level = typeof values[index] === 'number' ? values[index] : values[index].level;
-      rect(xx, yy, b.size, b.size, stateLevelColor(level, y === 76));
+    });
+    x += 6 * scale;
+  }
+}
+
+function drawTime(d) {
+  const hh = d ? twoDigits(d.getUTCHours()) : '--';
+  const mm = d ? twoDigits(d.getUTCMinutes()) : '--';
+  const hourColor = d ? P.ink : P.dim;
+  const minuteColor = d ? P.amber : P.dim;
+  if (clockFontReady) {
+    ctx.font = '86px VT323';
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = hourColor;
+    ctx.fillText(hh, 16, 58);
+    ctx.fillStyle = minuteColor;
+    ctx.fillText(mm, 107, 58);
+  } else {
+    paintNumber(d?.getUTCHours(), 20, 14, hourColor, 6);
+    paintNumber(d?.getUTCMinutes(), 111, 14, minuteColor, 6);
+  }
+  if (d) {
+    if (d.getUTCSeconds() % 2 === 0) {
+      rect(91, 23, 7, 7, P.colon);
+      rect(91, 43, 7, 7, P.colon);
     }
-  });
+    paintNumber(d.getUTCMonth() + 1, 195, 9, P.ink);
+    rect(195, 34, 33, 1, P.line);
+    paintNumber(d.getUTCDate(), 195, 39, P.dim);
+  }
+  const timeLabel = $('#clock-label');
+  const label = `${hh}:${mm}`;
+  if (timeLabel.textContent !== label) timeLabel.textContent = label;
 }
 
-function clockParts() {
-  const epoch = Number(latestState?.epoch || Math.floor(Date.now() / 1000));
-  const tz = Number(settings?.tzMinutes ?? 480);
-  return new Date((epoch + tz * 60) * 1000);
-}
+function drawPreview(state) {
+  const elapsed = Math.max(0, performance.now() - stateReceivedAt);
+  const uptime = state.uptime_ms ?? (state.uptime_s || 0) * 1000;
+  const now = (uptime + elapsed) >>> 0;
+  const devices = (state.devices?.items ?? fallbackDevices(state)).slice(0, COLUMNS);
+  const icmp = (state.network?.icmp || []).slice(0, 16);
+  const tcp = (state.network?.tcp || []).slice(0, 16);
 
-function drawTime() {
-  const d = clockParts();
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  ctx.font = '86px VT323';
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  const widths = [ctx.measureText(hh).width, ctx.measureText(':').width, ctx.measureText(mm).width];
-  let x = Math.floor((240 - widths.reduce((a,b)=>a+b,0)) / 2);
-  [[hh,P.ink],[':',P.red],[mm,P.yellow]].forEach(([value,color], index) => {
-    ctx.fillStyle = color;
-    ctx.fillText(value, x, 37);
-    x += widths[index];
-  });
-}
-
-function label(value, y) {
+  rect(0, 0, 240, 240, P.bg);
+  drawTime(clockParts(elapsed));
+  rect(8, 74, 224, 158, P.line);
+  rect(9, 75, 222, 156, P.panel);
+  rect(48, 75, 1, 156, P.line);
+  rect(9, 167, 222, 1, P.line);
   ctx.font = '12px Silkscreen';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = P.dim;
-  ctx.fillText(value, 10, y);
-}
+  for (const [name, y] of Object.entries(ROW)) ctx.fillText(name, 15, y);
 
-function drawPreview(state) {
-  const data = getData(state);
-  const size = sharedSize(data);
-  rect(0, 0, 240, 240, P.bg);
-  drawTime();
-  dotted(72);
-  label('DEV', 87);  drawBlocks(data.devices.map(d => d.s), 76, size);
-  label('LOAD', 115); drawBlocks(data.devices.map(d => d.l), 104, size);
-  label('RAM', 143);  drawBlocks(data.devices.map(d => d.r), 132, size);
-  dotted(158);
-  label('ICMP', 176); drawBlocks(data.icmp, 165, size, true);
-  label('TCP', 207);  drawBlocks(data.tcp, 196, size, true);
-  const fresh = state.bridge_fresh && state.wifi === 'connected';
-  rect(10, 230, 220, 1, P.line);
-  rect(10, 230, 220, 2, state.wifi !== 'connected' ? P.muted : fresh ? P.green : P.yellow);
+  devices.forEach((device, index) => {
+    const status = level(device.s);
+    const phase = (now + index * 151) >>> 0;
+    lamp(index, devices.length, ROW.CPU, cpuLevel(status, device.c, phase));
+    lamp(index, devices.length, ROW.LOAD, status === GREEN ? level(device.l) : GRAY);
+    lamp(index, devices.length, ROW.RAM, status === GREEN ? level(device.r) : GRAY);
+    lamp(index, devices.length, ROW.NET, netLevel(status, device.b, (phase + 350) >>> 0));
+  });
+
+  const probes = [...icmp, ...tcp];
+  probes.forEach((point, index) => {
+    const y = ROW.PING + Math.floor(index / COLUMNS) * PROBE_PITCH;
+    lamp(index, probes.length, y, level(point.v, probeLevel(point, index >= icmp.length)));
+  });
+  const footer = state.wifi !== 'connected' ? GRAY : state.bridge_valid && state.bridge_fresh ? GREEN : YELLOW;
+  rect(8, 234, 224, 2, P.leds[footer]);
 }
 
 function renderState(state) {
   latestState = state;
+  stateReceivedAt = performance.now();
   const pill = $('#link');
   const fresh = state.bridge_fresh && state.wifi === 'connected';
   pill.textContent = state.wifi === 'connected' ? (fresh ? '数据在线' : '数据已过期') : '网络离线';
   pill.className = `pill ${fresh ? 'live' : state.wifi === 'connected' ? 'stale' : 'offline'}`;
-  const d = clockParts();
-  $('#clock-label').textContent = `${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}`;
   const rows = [
     ['网络', `${state.wifi || '-'} · ${state.ssid || '-'}`],
     ['地址', state.ip || '-'],
     ['信号', `${state.rssi || 0} dBm`],
     ['固件', state.fw || '-'],
     ['设备', state.devices ? `${state.devices.online || 0}/${state.devices.total || 0} 在线 · ${state.devices.warn || 0} 警告 · ${state.devices.offline || 0} 离线` : '-'],
-    ['网络监控', state.network ? `ICMP ${state.network.icmp?.length || 0} · TCP ${state.network.tcp?.length || 0}` : '-'],
+    ['延迟探测', state.network ? `${(state.network.icmp?.length || 0) + (state.network.tcp?.length || 0)} 项` : '-'],
     ['堆内存', `${state.heap || 0} B / 最大块 ${state.maxblk || 0} B`],
     ['Bridge', `${state.bridge_error || '正常'} · HTTP ${state.bridge_http || 0}`]
   ];
@@ -218,8 +227,22 @@ function applySettings(data) {
     if (form.elements[field]) form.elements[field].value = data[field] ?? '';
   }
   form.elements.invertDisplay.checked = Boolean(data.invertDisplay);
+  form.elements.nightEnabled.checked = Boolean(data.nightEnabled);
+  form.elements.nightStart.value = formatTimeInput(data.nightStart ?? 1380);
+  form.elements.nightEnd.value = formatTimeInput(data.nightEnd ?? 420);
+  form.elements.nightBrightness.value = data.nightBrightness ?? 15;
   $('#brightnessOut').textContent = `${form.elements.brightness.value}%`;
+  $('#nightBrightnessOut').textContent = `${form.elements.nightBrightness.value}%`;
   if (latestState) drawPreview(latestState);
+}
+
+function formatTimeInput(minutes) {
+  return `${twoDigits(Math.floor(minutes / 60))}:${twoDigits(minutes % 60)}`;
+}
+
+function parseTimeInput(value) {
+  const [hours, minutes] = value.split(':').map(Number);
+  return hours * 60 + minutes;
 }
 
 async function loadSettings() {
@@ -231,6 +254,10 @@ form.elements.brightness.addEventListener('input', () => {
   $('#brightnessOut').textContent = `${form.elements.brightness.value}%`;
 });
 
+form.elements.nightBrightness.addEventListener('input', () => {
+  $('#nightBrightnessOut').textContent = `${form.elements.nightBrightness.value}%`;
+});
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const payload = {
@@ -240,8 +267,16 @@ form.addEventListener('submit', async (event) => {
     refreshSec: Number(form.elements.refreshSec.value),
     brightness: Number(form.elements.brightness.value),
     tzMinutes: Number(form.elements.tzMinutes.value),
-    invertDisplay: form.elements.invertDisplay.checked
+    invertDisplay: form.elements.invertDisplay.checked,
+    nightEnabled: form.elements.nightEnabled.checked,
+    nightStart: parseTimeInput(form.elements.nightStart.value),
+    nightEnd: parseTimeInput(form.elements.nightEnd.value),
+    nightBrightness: Number(form.elements.nightBrightness.value)
   };
+  if (payload.nightEnabled && payload.nightStart === payload.nightEnd) {
+    setMessage('夜间模式的开始时间和结束时间需要不同', true);
+    return;
+  }
   try {
     const result = await fetchJson('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
     settings = { ...settings, ...payload };
@@ -270,9 +305,12 @@ $('#import').addEventListener('change', async (event) => {
   } catch (error) { setMessage(`导入失败：${error.message}`, true); }
 });
 
-document.fonts.ready.then(() => {
+Promise.allSettled([
+  document.fonts.load('86px VT323').then(faces => { clockFontReady = faces.length > 0; }),
+  document.fonts.load('12px Silkscreen')
+]).then(() => {
   loadSettings();
   loadState();
 });
 setInterval(loadState, 5000);
-setInterval(() => latestState && drawPreview(latestState), 1000);
+setInterval(() => latestState && drawPreview(latestState), 80);

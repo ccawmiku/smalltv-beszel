@@ -8,8 +8,8 @@
 - 启动时登录 Beszel；只有 `/healthz` 和 `/v1/snapshot` 两个路由。
 - 快照使用 `schema: 2`；保留旧固件所需的 `ts`、`fresh`、`hosts` 字段。
 - `hosts` 最多 2 台以兼容当前 v0.1.0 固件；`devices.items` 最多 30 台供新版摘要界面使用。
-- `devices` 提供在线、告警、离线计数，以及每台设备的紧凑状态、负载颜色和 RAM 颜色。
-- `network` 提供 ICMP/TCP 网络监控的丢包率、延迟和可用状态。
+- `devices` 提供设备状态、CPU、流量和资源颜色，并按名称固定列顺序。
+- `network` 提供 ICMP/TCP 网络监控的丢包率、延迟和综合颜色。
 - 内存缓存默认 20 秒；systems 或 network monitors 任一上游失败时保留整份上一快照并返回 `fresh=false`。
 - 响应体硬上限 8192 字节，并明确设置 `Content-Length`。
 - systems 或 network monitors 返回 401 时，各自最多重新登录一次并重试一次。
@@ -51,12 +51,12 @@
     "warn": 0,
     "offline": 0,
     "items": [
-      {"s": 0, "l": 0, "r": 0}
+      {"s": 0, "l": 0, "r": 0, "c": 12, "b": 150000}
     ]
   },
   "network": {
     "icmp": [
-      {"loss": 0, "latency": 12, "ok": true}
+      {"loss": 0, "latency": 12, "ok": true, "v": 0}
     ],
     "tcp": []
   }
@@ -68,12 +68,14 @@
 - `ts`：Bridge 生成快照时的秒级 Unix 时间。
 - `fresh=false`：本次刷新失败，hosts/devices/network 可能仍是上一份有效数据。
 - `hosts[].cpu`、`mem`、`disk`、`temp`：分别来自 `info.cpu`、`info.mp`、`info.dp`、`info.dt`，四舍五入取整；缺失为 `-1`。
-- `devices.items[].s`：`0=up`、`1=warn`、`2=down`、`3=paused/unknown`。
+- `devices.items[].s`：`0=up`、`1=pending/warn`、`2=down`、`3=paused/unknown`。
 - `devices.items[].l`：CPU、内存、磁盘最大值对应的颜色；`0=green`、`1=yellow`、`2=red`、`3=unknown`。
 - `devices.items[].r`：内存百分比对应的颜色，编码同 `l`。
+- `devices.items[].c` 和 `b` 分别是 CPU 使用率和收发总速率（B/s）。
 - `network.*[].loss`：Beszel `loss1h`；缺失为 `-1`。
 - `network.*[].latency`：`round(res / 1000)` 毫秒；缺失为 `-1`。
 - `network.*[].ok`：监控启用且已有有效遥测。
+- `network.*[].v`：延迟和丢包的综合颜色。
 
 ## 环境变量
 
@@ -153,4 +155,4 @@ Bridge 本身不做用户认证，因此只能用于可信局域网：
     go test -race -count=1 ./...
     go vet ./...
 
-Docker 镜像标签固定为 `smalltv-beszel-bridge:v1.1.0`，构建阶段使用 `golang:1.23.4-alpine3.20`，不使用浮动标签。
+Docker 镜像标签为 `smalltv-beszel-bridge:v1.2.0`，构建阶段使用 `golang:1.23.4-alpine3.20`。
