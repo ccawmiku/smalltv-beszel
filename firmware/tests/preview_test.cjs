@@ -63,4 +63,11 @@ assert.ok(text.some(t => t.value === 'CPU') && text.some(t => t.value === 'PING'
 assert.equal(run('formatTimeInput(1380)'), '23:00');
 assert.equal(run("parseTimeInput('07:00')"), 420);
 
+painted.length = 0;
+sandbox.snapshot.network.tcp = Array.from({length: 9}, () => ({ v: 0 }));
+run('drawPreview(snapshot)');
+const probeRects = (y) => painted.filter(p => p.y === y && p.w === 11 && p.h === 11);
+assert.equal(probeRects(173).length, 6);
+assert.equal(probeRects(188).length, 5, 'wrap an 11-probe group into balanced rows');
+
 console.log('Preview lamp order, colors, blink, midnight and time inputs verified');

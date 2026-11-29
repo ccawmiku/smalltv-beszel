@@ -7,13 +7,14 @@ int main() {
         for (int i = 0; i < count; ++i) {
             assert(Lamps::x(i, count) >= Lamps::BankLeft);
             assert(Lamps::x(i, count) + Lamps::size(count) <= Lamps::BankLeft + Lamps::BankWidth);
-            if (i % Lamps::Columns != 0) {
+            if (i % Lamps::columns(count) != 0) {
                 assert(Lamps::x(i - 1, count) + Lamps::size(count) < Lamps::x(i, count));
             }
-            const int y = Lamps::y(Lamps::probeY(i), count);
+            const int y = Lamps::y(Lamps::probeY(i, count), count);
             assert(y > 167 && y + Lamps::size(count) <= 231);
         }
     }
+    assert(Lamps::columns(11) == 6 && Lamps::columns(32) == 8);
 
     using namespace Lamps;
     assert(cpu(Red, 1, 1200) == Red && cpu(Yellow, 99, 600) == Yellow);

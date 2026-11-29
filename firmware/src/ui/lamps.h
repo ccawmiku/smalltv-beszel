@@ -15,15 +15,21 @@ namespace Lamps {
     constexpr int ProbeY = 178;
     constexpr int FooterY = 234;
 
-    constexpr int columns(int count) { return count > Columns ? Columns : count; }
+    constexpr int columns(int count) {
+        if (count <= Columns) return count;
+        const int rows = (count + Columns - 1) / Columns;
+        return (count + rows - 1) / rows;
+    }
     constexpr int size(int count) { return count <= 4 ? 17 : count <= 7 ? 15 : 13; }
     constexpr int pitch(int count) { return count <= 4 ? 26 : count <= 7 ? 22 : 17; }
     constexpr int x(int index, int count) {
-        return BankLeft + (BankWidth - (columns(count) - 1) * pitch(count) - size(count)) / 2
-             + index % Columns * pitch(count);
+        const int cols = columns(count);
+        const int spacing = pitch(cols);
+        return BankLeft + (BankWidth - (cols - 1) * spacing - size(count)) / 2
+             + index % cols * spacing;
     }
     constexpr int y(int center, int count) { return center - size(count) / 2; }
-    constexpr int probeY(int index) { return ProbeY + (index / Columns) * ProbePitch; }
+    constexpr int probeY(int index, int count) { return ProbeY + (index / columns(count)) * ProbePitch; }
 
     inline bool lit(uint32_t nowMs, uint32_t halfPeriod) {
         return (nowMs / halfPeriod) % 2 == 0;

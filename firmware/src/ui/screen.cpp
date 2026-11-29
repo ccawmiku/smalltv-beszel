@@ -163,7 +163,7 @@ void paintDeviceGroups(const BeszelSnapshot& snapshot, uint32_t nowMs) {
     for (int i = 0; i < probeCount; ++i) {
         const BeszelNetworkPoint& probe = i < snapshot.icmpCount
             ? snapshot.icmp[i] : snapshot.tcp[i - snapshot.icmpCount];
-        paintLamp(i, probeCount, Lamps::probeY(i), probe.level);
+        paintLamp(i, probeCount, Lamps::probeY(i, probeCount), probe.level);
     }
 
     paintAnimated(snapshot, nowMs, true);

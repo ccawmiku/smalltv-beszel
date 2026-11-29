@@ -31,11 +31,16 @@ function rect(x, y, w, h, color) {
   ctx.fillRect(x, y, w, h);
 }
 
+function columns(count) {
+  if (count <= COLUMNS) return count;
+  return Math.ceil(count / Math.ceil(count / COLUMNS));
+}
+
 function lamp(index, count, center, level) {
-  const cols = Math.min(count, COLUMNS);
+  const cols = columns(count);
   const size = count <= 4 ? 17 : count <= 7 ? 15 : 13;
-  const pitch = count <= 4 ? 26 : count <= 7 ? 22 : 17;
-  const x = BANK_LEFT + Math.floor((BANK_WIDTH - (cols - 1) * pitch - size) / 2) + index % COLUMNS * pitch;
+  const pitch = cols <= 4 ? 26 : cols <= 7 ? 22 : 17;
+  const x = BANK_LEFT + Math.floor((BANK_WIDTH - (cols - 1) * pitch - size) / 2) + index % cols * pitch;
   const y = center - Math.floor(size / 2);
   rect(x, y, size, size, P.socket);
   rect(x + 1, y + 1, size - 2, size - 2, P.leds[level]);
@@ -173,7 +178,7 @@ function drawPreview(state) {
 
   const probes = [...icmp, ...tcp];
   probes.forEach((point, index) => {
-    const y = ROW.PING + Math.floor(index / COLUMNS) * PROBE_PITCH;
+    const y = ROW.PING + Math.floor(index / columns(probes.length)) * PROBE_PITCH;
     lamp(index, probes.length, y, level(point.v, probeLevel(point, index >= icmp.length)));
   });
   const footer = state.wifi !== 'connected' ? GRAY : state.bridge_valid && state.bridge_fresh ? GREEN : YELLOW;
