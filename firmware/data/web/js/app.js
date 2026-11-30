@@ -9,6 +9,7 @@ const P = {
 };
 const GREEN = 0, YELLOW = 1, RED = 2, GRAY = 3, DIM = 4;
 const BANK_LEFT = 51, BANK_WIDTH = 182, COLUMNS = 10, PROBE_PITCH = 15;
+const BEAT_MS = 500, NET_BLINK_ABOVE_BPS = 500000;
 const ROW = { CPU: 87, LOAD: 109, RAM: 131, NET: 153, PING: 178 };
 const LABEL_COLOR = { CPU: P.ink, LOAD: P.amber, RAM: P.lilac, NET: P.mint, PING: P.sky };
 const DIGITS = [
@@ -53,24 +54,21 @@ function level(value, fallback = GRAY) {
   return Number.isInteger(value) && value >= GREEN && value <= GRAY ? value : fallback;
 }
 
-function lit(now, halfPeriod) {
-  return Math.floor(now / halfPeriod) % 2 === 0;
-}
-
-function cpuLevel(status, percent, now) {
+function cpuLevel(status, percent, beat) {
   if (status !== GREEN) return status;
   if (!Number.isFinite(percent) || percent < 0 || percent > 100) return GRAY;
   if (percent <= 15) return GREEN;
-  if (!lit(now, percent <= 40 ? 1000 : 600)) return DIM;
+  const lit = percent <= 40 ? beat < 2 : beat % 2 === 0;
+  if (!lit) return DIM;
   if (percent > 90) return RED;
   if (percent > 75) return YELLOW;
   return GREEN;
 }
 
-function netLevel(status, bytesPerSecond, now) {
+function netLevel(status, bytesPerSecond, beat) {
   if (status !== GREEN || !Number.isFinite(bytesPerSecond) || bytesPerSecond < 0) return GRAY;
   if (bytesPerSecond === 0) return DIM;
-  return lit(now, bytesPerSecond < 125000 ? 1000 : 600) ? GREEN : DIM;
+  return bytesPerSecond <= NET_BLINK_ABOVE_BPS || beat % 2 === 0 ? GREEN : DIM;
 }
 
 function probeLevel(point, tcp) {
@@ -96,13 +94,6 @@ function fallbackDevices(state) {
       c: h.cpu
     };
   });
-}
-
-function clockParts(elapsed) {
-  const epoch = latestState?.epoch_ms ?? (latestState?.epoch || 0) * 1000;
-  if (!latestState?.time_synced && epoch <= 1000000000000) return null;
-  const offset = settings?.tzMinutes ?? 480;
-  return new Date(epoch + elapsed + offset * 60000);
 }
 
 const twoDigits = (value) => String(value).padStart(2, '0');
@@ -153,13 +144,16 @@ function drawTime(d) {
 function drawPreview(state) {
   const elapsed = Math.max(0, performance.now() - stateReceivedAt);
   const uptime = state.uptime_ms ?? (state.uptime_s || 0) * 1000;
-  const now = (uptime + elapsed) >>> 0;
+  const epoch = state.epoch_ms ?? (state.epoch || 0) * 1000;
+  const hasTime = state.time_synced || epoch > 1000000000000;
+  const clock = hasTime ? epoch + elapsed : null;
+  const beat = Math.floor((clock ?? ((uptime + elapsed) >>> 0)) / BEAT_MS) % 4;
   const devices = (state.devices?.items ?? fallbackDevices(state)).slice(0, COLUMNS);
   const icmp = (state.network?.icmp || []).slice(0, 16);
   const tcp = (state.network?.tcp || []).slice(0, 16);
 
   rect(0, 0, 240, 240, P.bg);
-  drawTime(clockParts(elapsed));
+  drawTime(clock === null ? null : new Date(clock + (settings?.tzMinutes ?? 480) * 60000));
   for (let x = 8; x < 233; x += 5) {
     rect(x, 72, 1, 1, P.line);
     rect(x, 167, 1, 1, P.line);
@@ -174,11 +168,10 @@ function drawPreview(state) {
 
   devices.forEach((device, index) => {
     const status = level(device.s);
-    const phase = (now + index * 151) >>> 0;
-    lamp(index, devices.length, ROW.CPU, cpuLevel(status, device.c, phase));
+    lamp(index, devices.length, ROW.CPU, cpuLevel(status, device.c, beat));
     lamp(index, devices.length, ROW.LOAD, status === GREEN ? level(device.l) : GRAY);
     lamp(index, devices.length, ROW.RAM, status === GREEN ? level(device.r) : GRAY);
-    lamp(index, devices.length, ROW.NET, netLevel(status, device.b, (phase + 350) >>> 0));
+    lamp(index, devices.length, ROW.NET, netLevel(status, device.b, beat));
   });
 
   const probes = [...icmp, ...tcp];

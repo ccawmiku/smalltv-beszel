@@ -21,16 +21,21 @@ int main() {
     assert(Lamps::columns(11) == 6 && Lamps::columns(32) == 8);
 
     using namespace Lamps;
-    assert(cpu(Red, 1, 1200) == Red && cpu(Yellow, 99, 600) == Yellow);
+    assert(beat(0) == 0 && beat(499) == 0 && beat(500) == 1);
+    assert(beat(999) == 1 && beat(1000) == 2 && beat(1500) == 3 && beat(2000) == 0);
+    assert(cpu(Red, 1, 2) == Red && cpu(Yellow, 99, 1) == Yellow);
     assert(cpu(Gray, 0, 0) == Gray && cpu(Green, -1, 0) == Gray);
-    assert(cpu(Green, 15, 1000) == Green);
-    assert(cpu(Green, 0, 0) == Green && cpu(Green, 0, 3000) == Green);
-    assert(cpu(Green, 16, 600) == Green && cpu(Green, 40, 1000) == Dim);
-    assert(cpu(Green, 41, 600) == Dim && cpu(Green, 75, 0) == Green);
-    assert(cpu(Green, 76, 0) == Yellow && cpu(Green, 90, 600) == Dim);
-    assert(cpu(Green, 91, 0) == Red && cpu(Green, 100, 600) == Dim);
-    assert(network(Green, 0, 0) == Dim && network(Green, -1, 0) == Gray);
-    assert(network(Green, 124999, 600) == Green && network(Green, 125000, 600) == Dim);
+    assert(cpu(Green, 15, 3) == Green && cpu(Green, 0, 2) == Green);
+    assert(cpu(Green, 16, 1) == Green && cpu(Green, 40, 2) == Dim);
+    assert(cpu(Green, 41, 1) == Dim && cpu(Green, 75, 0) == Green);
+    assert(cpu(Green, 76, 0) == Yellow && cpu(Green, 90, 1) == Dim);
+    assert(cpu(Green, 91, 0) == Red && cpu(Green, 100, 1) == Dim);
+    for (uint8_t phase = 0; phase < 4; ++phase) {
+        assert(network(Green, 0, phase) == Dim && network(Green, -1, phase) == Gray);
+        assert(network(Green, 1, phase) == Green && network(Green, 500000, phase) == Green);
+        assert(network(Green, 500001, phase) == cpu(Green, 41, phase));
+        assert(network(Green, 500001, phase) == network(Green, 900000, phase));
+    }
     assert(probe(true, 0, 110, false) == Yellow && probe(true, 0, 110, true) == Green);
     assert(probe(true, 0.4, 50, false) == Yellow && probe(true, 100, 0, true) == Red);
     assert(probe(true, -1, 50, false) == Gray && probe(false, 100, 1000, false) == Gray);

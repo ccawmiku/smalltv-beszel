@@ -5,6 +5,7 @@
 #include "local_clock.h"
 #include "theme.h"
 #include <LittleFS.h>
+#include <sys/time.h>
 
 namespace {
 constexpr int TIME_X = 4;
@@ -126,16 +127,20 @@ void paintLamp(int index, int count, int center, uint8_t level) {
     tft.fillRect(x, y, size, size, LED_COLORS[level]);
 }
 
-void paintAnimated(const BeszelSnapshot& snapshot, uint32_t nowMs, bool force) {
+uint8_t animationBeat(const timeval& utc, bool timeValid, uint32_t nowMs) {
+    const uint64_t clockMs = timeValid ? static_cast<uint64_t>(utc.tv_sec) * 1000 + utc.tv_usec / 1000 : nowMs;
+    return Lamps::beat(clockMs);
+}
+
+void paintAnimated(const BeszelSnapshot& snapshot, uint8_t beat, bool force) {
     for (int i = 0; i < snapshot.deviceCount; ++i) {
         const BeszelDeviceSquare& device = snapshot.devices[i];
-        const uint32_t devicePhase = nowMs + i * 151;
-        const uint8_t cpu = Lamps::cpu(device.status, device.cpu, devicePhase);
+        const uint8_t cpu = Lamps::cpu(device.status, device.cpu, beat);
         if (force || cpu != s_cpuPainted[i]) {
             paintLamp(i, snapshot.deviceCount, Lamps::CpuY, cpu);
             s_cpuPainted[i] = cpu;
         }
-        const uint8_t net = Lamps::network(device.status, device.netBPS, devicePhase + 350);
+        const uint8_t net = Lamps::network(device.status, device.netBPS, beat);
         if (force || net != s_netPainted[i]) {
             paintLamp(i, snapshot.deviceCount, Lamps::NetY, net);
             s_netPainted[i] = net;
@@ -143,7 +148,7 @@ void paintAnimated(const BeszelSnapshot& snapshot, uint32_t nowMs, bool force) {
     }
 }
 
-void paintDeviceGroups(const BeszelSnapshot& snapshot, uint32_t nowMs) {
+void paintDeviceGroups(const BeszelSnapshot& snapshot, uint8_t beat) {
     tft.fillRect(Lamps::BankLeft, CLOCK_RULE_Y + 1, Lamps::BankWidth,
                  PROBE_RULE_Y - CLOCK_RULE_Y - 1, Theme::BG);
     tft.fillRect(Lamps::BankLeft, PROBE_RULE_Y + 1, Lamps::BankWidth,
@@ -163,7 +168,7 @@ void paintDeviceGroups(const BeszelSnapshot& snapshot, uint32_t nowMs) {
         paintLamp(i, probeCount, Lamps::probeY(i, probeCount), probe.level);
     }
 
-    paintAnimated(snapshot, nowMs, true);
+    paintAnimated(snapshot, beat, true);
     s_lastSnapshotStamp = snapshot.fetchedAtMs;
     s_lastDeviceCount = snapshot.deviceCount;
     s_lastProbeCount = probeCount;
@@ -181,17 +186,21 @@ void Screen::draw(const Settings& settings, const BeszelSnapshot& snapshot,
                   uint32_t nowMs, bool wifiConnected) {
     Display::clear();
     paintLabelsAndRules();
+    timeval utc{};
+    gettimeofday(&utc, nullptr);
     s_lastClock = {};
-    s_lastTimeValid = LocalClock::read(time(nullptr), settings.tzMinutes, s_lastClock);
+    s_lastTimeValid = LocalClock::read(utc.tv_sec, settings.tzMinutes, s_lastClock);
     paintClock(s_lastTimeValid, s_lastClock);
-    paintDeviceGroups(snapshot, nowMs);
+    paintDeviceGroups(snapshot, animationBeat(utc, s_lastTimeValid, nowMs));
     paintFooter(snapshot.valid && snapshot.fresh && wifiConnected, wifiConnected);
 }
 
 void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
                   uint32_t nowMs, bool wifiConnected) {
     tm local{};
-    const bool valid = LocalClock::read(time(nullptr), settings.tzMinutes, local);
+    timeval utc{};
+    gettimeofday(&utc, nullptr);
+    const bool valid = LocalClock::read(utc.tv_sec, settings.tzMinutes, local);
     if (valid != s_lastTimeValid || local.tm_hour != s_lastClock.tm_hour
         || local.tm_min != s_lastClock.tm_min || local.tm_mon != s_lastClock.tm_mon
         || local.tm_mday != s_lastClock.tm_mday) {
@@ -202,11 +211,12 @@ void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
         paintColon(colonLit);
     }
 
+    const uint8_t beat = animationBeat(utc, valid, nowMs);
     if (snapshot.fetchedAtMs != s_lastSnapshotStamp || snapshot.deviceCount != s_lastDeviceCount
         || snapshot.icmpCount + snapshot.tcpCount != s_lastProbeCount) {
-        paintDeviceGroups(snapshot, nowMs);
+        paintDeviceGroups(snapshot, beat);
     } else {
-        paintAnimated(snapshot, nowMs, false);
+        paintAnimated(snapshot, beat, false);
     }
 
     const bool fresh = snapshot.valid && snapshot.fresh && wifiConnected;

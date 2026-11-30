@@ -62,7 +62,7 @@ text.length = 0;
 run('drawPreview(snapshot)');
 assert.equal(elements.get('#clock-label').textContent, '00:00');
 assert.equal(painted.filter(p => p.x === 91 && p.color === '#ff5247').length, 2);
-assert.deepEqual(lampColors(144), ['#6b7280', '#082418', '#6b7280'], 'traffic fades in the off phase');
+assert.deepEqual(lampColors(144), ['#6b7280', '#22c55e', '#6b7280'], 'light traffic stays green');
 assert.ok(painted.some(p => p.y === 39 && p.color === '#d8cdb8'), 'the day is drawn below the month');
 assert.ok(text.some(t => t.value === 'CPU') && text.some(t => t.value === 'PING'));
 assert.equal(run('formatTimeInput(1380)'), '23:00');
@@ -74,5 +74,28 @@ run('drawPreview(snapshot)');
 const probeRects = (y) => painted.filter(p => p.y === y && p.w === 13 && p.h === 13);
 assert.equal(probeRects(172).length, 6);
 assert.equal(probeRects(187).length, 5, 'wrap an 11-probe group into balanced rows');
+
+const green = '#22c55e', dim = '#082418', red = '#ef4444';
+sandbox.snapshot.epoch_ms = Date.parse('2026-11-28T16:00:00Z');
+sandbox.snapshot.devices.items = [
+  { s: 0, c: 45, b: 500001 }, { s: 0, c: 92, b: 900000 },
+  { s: 0, c: 19, b: 500000 }, { s: 0, c: 0, b: 0 }
+];
+const sampleStart = now;
+run('renderState(snapshot)');
+for (const [ms, cpu, net] of [
+  [0, [green, red, green, green], [green, green, green, dim]],
+  [499, [green, red, green, green], [green, green, green, dim]],
+  [500, [dim, dim, green, green], [dim, dim, green, dim]],
+  [1000, [green, red, dim, green], [green, green, green, dim]],
+  [1500, [dim, dim, dim, green], [dim, dim, green, dim]],
+  [2000, [green, red, green, green], [green, green, green, dim]]
+]) {
+  now = sampleStart + ms;
+  painted.length = 0;
+  run('drawPreview(snapshot)');
+  assert.deepEqual(lampColors(78), cpu, `CPU at ${ms} ms`);
+  assert.deepEqual(lampColors(144), net, `NET at ${ms} ms`);
+}
 
 console.log('Preview lamp order, colors, blink, midnight and time inputs verified');
