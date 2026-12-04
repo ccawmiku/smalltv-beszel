@@ -25,8 +25,8 @@ Schema 2 is the current device contract. Top-level `ts`, `fresh`, and `hosts` re
 ```
 
 - `s`: device status `0` up, `1` pending, `2` down, `3` unknown/paused.
-- `l`: maximum of CPU, RAM and disk usage. Yellow starts at 65% and red at 90%.
-- `r`: RAM level with the same thresholds.
+- `l`: maximum of CPU, RAM and disk usage. Yellow starts at 80% and red at 90%.
+- `r`: RAM level uses yellow at 65% and red at 90%.
 - `c`: CPU percent. `b`: combined network send and receive rate in bytes per second.
 - `loss`: `loss1h` percent; `-1` if unavailable.
 - `latency`: rounded millisecond value from Beszel `res`; `-1` if unavailable.

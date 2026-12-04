@@ -552,7 +552,7 @@ func summarizeDevices(hosts []Host) DevicesSummary {
 			ID:     host.ID,
 			Name:   host.Name,
 			State:  state,
-			Load:   thresholdSignal(loadValue(host)),
+			Load:   loadSignal(loadValue(host)),
 			RAM:    thresholdSignal(host.Mem),
 			CPU:    host.CPU,
 			NetBPS: host.NetBPS,
@@ -582,6 +582,20 @@ func loadValue(host Host) int {
 		}
 	}
 	return maxValue
+}
+
+func loadSignal(value int) int {
+	if value < 0 {
+		return signalUnknown
+	}
+	switch {
+	case value < 80:
+		return 0
+	case value < 90:
+		return 1
+	default:
+		return 2
+	}
 }
 
 func thresholdSignal(value int) int {
