@@ -41,6 +41,8 @@ void mainTriggerRefresh() { g_refreshRequested = true; }
 void mainSettingsChanged() {
     g_settingsDirty = true;
     g_refreshRequested = true;
+    Beszel::applyDeviceOrder(g_snapshot, g_settings.deviceOrder);
+    g_snapshot.fetchedAtMs = millis();
 }
 
 static void initDeviceIdentity() {
@@ -114,6 +116,7 @@ static void fetchBeszel() {
     BeszelSnapshot next;
     const bool ok = Beszel::fetch(g_settings.bridgeUrl, next);
     if (ok) {
+        Beszel::applyDeviceOrder(next, g_settings.deviceOrder);
         g_snapshot = next;
         Serial.printf("[beszel] ok hosts=%u http=%d\n", g_snapshot.deviceCount, mainLastBridgeHttp());
     } else if (g_snapshot.valid) {

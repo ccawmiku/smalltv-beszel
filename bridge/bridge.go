@@ -71,13 +71,15 @@ type DevicesSummary struct {
 	Items   []DeviceSignal `json:"items"`
 }
 
-// DeviceSignal contains only the compact values required by the new screen.
+// DeviceSignal contains the compact values and identity required by the display.
 type DeviceSignal struct {
-	State  int   `json:"s"`
-	Load   int   `json:"l"`
-	RAM    int   `json:"r"`
-	CPU    int   `json:"c"`
-	NetBPS int64 `json:"b"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	State  int    `json:"s"`
+	Load   int    `json:"l"`
+	RAM    int    `json:"r"`
+	CPU    int    `json:"c"`
+	NetBPS int64  `json:"b"`
 }
 
 type NetworkSummary struct {
@@ -515,6 +517,8 @@ func summarizeDevices(hosts []Host) DevicesSummary {
 			summary.Offline++
 		}
 		summary.Items = append(summary.Items, DeviceSignal{
+			ID:     host.ID,
+			Name:   host.Name,
 			State:  state,
 			Load:   thresholdSignal(loadValue(host)),
 			RAM:    thresholdSignal(host.Mem),

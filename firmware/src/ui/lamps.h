@@ -7,14 +7,14 @@ namespace Lamps {
     constexpr int Columns = 10;
     constexpr int BankLeft = 51;
     constexpr int BankWidth = 182;
-    constexpr int ProbePitch = 15;
-    constexpr int CpuY = 87;
-    constexpr int LoadY = 109;
-    constexpr int RamY = 131;
-    constexpr int NetY = 153;
-    constexpr int ProbeY = 178;
-    constexpr int FooterY = 234;
-    constexpr uint32_t BeatMs = 500;
+    constexpr int ProbePitch = 11;
+    constexpr int CpuY = 102;
+    constexpr int LoadY = 123;
+    constexpr int RamY = 144;
+    constexpr int NetY = 165;
+    constexpr int ProbeY = 190;
+    constexpr int FooterY = 236;
+    constexpr uint32_t BeatMs = 125;
     constexpr int64_t NetBlinkAboveBPS = 500000;
 
     constexpr int columns(int count) {

@@ -3,11 +3,20 @@
 #include <ArduinoJson.h>
 #include "config.h"
 
+struct DevicePreference {
+    char id[16] = "";
+    char label[3] = "";
+    uint8_t color = 0;
+};
+
 struct Settings {
     String wifiSSID;
     String wifiPass;
     String webPassword;
     String bridgeUrl = "http://192.168.1.1:8092/v1/snapshot";
+    String deviceOrder;
+    DevicePreference devicePreferences[10];
+    uint8_t devicePreferenceCount = 0;
     uint16_t refreshSec = DEFAULT_REFRESH_SEC;
     uint8_t brightness = DEFAULT_BRIGHTNESS;
     int16_t tzMinutes = DEFAULT_TZ_MINUTES;

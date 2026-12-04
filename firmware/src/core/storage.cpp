@@ -27,6 +27,7 @@ void Storage::normalize(Settings& s) {
     if (s.tzMinutes < -720) s.tzMinutes = -720;
     if (s.tzMinutes > 840) s.tzMinutes = 840;
     if (s.bridgeUrl.length() > 160) s.bridgeUrl.remove(160);
+    if (s.deviceOrder.length() > 160) s.deviceOrder = "";
 }
 
 Settings Storage::load() {
@@ -53,6 +54,26 @@ Settings Storage::load() {
     s.webPassword = doc["web_password"] | "";
     if (!validWebPassword(s.webPassword)) s.webPassword.clear();
     s.bridgeUrl = doc["bridge_url"] | "http://192.168.1.1:8092/v1/snapshot";
+    s.deviceOrder = doc["device_order"] | "";
+    JsonArray preferences = doc["device_preferences"].as<JsonArray>();
+    for (JsonObject item : preferences) {
+        if (s.devicePreferenceCount >= 10) break;
+        const char* id = item["id"] | "";
+        const char* label = item["label"] | "";
+        const int color = item["color"] | 0;
+        if (!id[0] || strlen(id) >= sizeof(s.devicePreferences[0].id)
+            || strlen(label) > 2 || color < 0 || color > 4) continue;
+        bool validLabel = true;
+        for (const char* p = label; *p; ++p) {
+            if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z')
+                || (*p >= '0' && *p <= '9'))) validLabel = false;
+        }
+        if (!validLabel) continue;
+        DevicePreference& pref = s.devicePreferences[s.devicePreferenceCount++];
+        strlcpy(pref.id, id, sizeof(pref.id));
+        strlcpy(pref.label, label, sizeof(pref.label));
+        pref.color = static_cast<uint8_t>(color);
+    }
     s.refreshSec = doc["refresh_sec"] | DEFAULT_REFRESH_SEC;
     s.brightness = doc["brightness"] | DEFAULT_BRIGHTNESS;
     s.tzMinutes = doc["tz_minutes"] | DEFAULT_TZ_MINUTES;
@@ -72,6 +93,14 @@ void Storage::encode(JsonDocument& doc, const Settings& s) {
     doc["wifi_pass"] = s.wifiPass;
     if (!s.webPassword.isEmpty()) doc["web_password"] = s.webPassword;
     doc["bridge_url"] = s.bridgeUrl;
+    doc["device_order"] = s.deviceOrder;
+    JsonArray preferences = doc["device_preferences"].to<JsonArray>();
+    for (uint8_t i = 0; i < s.devicePreferenceCount; ++i) {
+        JsonObject item = preferences.add<JsonObject>();
+        item["id"] = s.devicePreferences[i].id;
+        item["label"] = s.devicePreferences[i].label;
+        item["color"] = s.devicePreferences[i].color;
+    }
     doc["refresh_sec"] = s.refreshSec;
     doc["brightness"] = s.brightness;
     doc["tz_minutes"] = s.tzMinutes;

@@ -239,14 +239,15 @@ func TestSnapshotFieldConversionAndHTTPContract(t *testing.T) {
 	}
 }
 
-func TestSixDeviceSummaryAndLegacyHostLimit(t *testing.T) {
+func TestSevenDeviceSummaryAndLegacyHostLimit(t *testing.T) {
 	body := `{"items":[
 		{"id":"alpha","name":"alpha","status":"up","info":{"cpu":10,"mp":20,"dp":30},"updated":1},
 		{"id":"bravo","name":"bravo","status":"pending","info":{"cpu":65,"mp":55,"dp":40},"updated":1},
 		{"id":"charlie","name":"charlie","status":"down","updated":1},
 		{"id":"delta","name":"delta","status":"paused","updated":1},
 		{"id":"echo","name":"echo","status":"up","info":{"cpu":95,"mp":85,"dp":70},"updated":1},
-		{"id":"foxtrot","name":"foxtrot","status":"up","info":{"cpu":35,"mp":70,"dp":45},"updated":1}
+		{"id":"foxtrot","name":"foxtrot","status":"up","info":{"cpu":35,"mp":70,"dp":45},"updated":1},
+		{"id":"golf","name":"golf","status":"up","info":{"cpu":15,"mp":20,"dp":35},"updated":1}
 	]}`
 	fixture, upstream := newUpstreamFixture(t, testReply{status: http.StatusOK, body: body})
 	fixture.setNetworkReplies(testReply{status: http.StatusOK, body: `{"items":[]}`})
@@ -263,15 +264,18 @@ func TestSixDeviceSummaryAndLegacyHostLimit(t *testing.T) {
 	if snapshot.Hosts[0].Name != "alpha" || snapshot.Hosts[1].Name != "bravo" {
 		t.Fatalf("legacy hosts = %+v, want first two systems by name", snapshot.Hosts)
 	}
-	if snapshot.Devices.Total != 6 || snapshot.Devices.Online != 3 || snapshot.Devices.Warn != 1 || snapshot.Devices.Offline != 2 {
+	if snapshot.Devices.Total != 7 || snapshot.Devices.Online != 4 || snapshot.Devices.Warn != 1 || snapshot.Devices.Offline != 2 {
 		t.Fatalf("devices summary = %+v", snapshot.Devices)
 	}
 
-	wantStates := []int{stateUp, stateWarn, stateDown, stateUnknown, stateUp, stateUp}
-	wantLoads := []int{0, 1, signalUnknown, signalUnknown, 2, 1}
-	wantRAM := []int{0, 0, signalUnknown, signalUnknown, 1, 1}
-	if len(snapshot.Devices.Items) != 6 {
-		t.Fatalf("device items = %d, want 6", len(snapshot.Devices.Items))
+	wantStates := []int{stateUp, stateWarn, stateDown, stateUnknown, stateUp, stateUp, stateUp}
+	wantLoads := []int{0, 1, signalUnknown, signalUnknown, 2, 1, 0}
+	wantRAM := []int{0, 0, signalUnknown, signalUnknown, 1, 1, 0}
+	if len(snapshot.Devices.Items) != 7 {
+		t.Fatalf("device items = %d, want 7", len(snapshot.Devices.Items))
+	}
+	if snapshot.Devices.Items[6].ID != "golf" || snapshot.Devices.Items[6].Name != "golf" {
+		t.Fatalf("device identity = %+v, want id/name golf", snapshot.Devices.Items[6])
 	}
 	for i, item := range snapshot.Devices.Items {
 		if item.State != wantStates[i] || item.Load != wantLoads[i] || item.RAM != wantRAM[i] {

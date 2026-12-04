@@ -8,19 +8,21 @@
 #include <sys/time.h>
 
 namespace {
-constexpr int TIME_X = 4;
+constexpr int TIME_X = 0;
 constexpr int TIME_Y = 2;
-constexpr int TIME_W = 232;
+constexpr int TIME_W = 236;
 constexpr int TIME_H = 67;
-constexpr int HOURS_X = 16;
-constexpr int MINUTES_X = 107;
+constexpr int HOURS_X = 4;
+constexpr int MINUTES_X = 88;
+constexpr int SECONDS_X = 160;
+constexpr int SECONDS_Y = 43;
 constexpr int CLOCK_TEXT_Y = 2;
-constexpr int COLON_X = 91;
+constexpr int COLON_X = 76;
 constexpr int DATE_X = 195;
 constexpr int EDGE_X = 8;
 constexpr int EDGE_W = 225;
 constexpr int CLOCK_RULE_Y = 72;
-constexpr int PROBE_RULE_Y = 167;
+constexpr int PROBE_RULE_Y = 178;
 
 // Beszel green, yellow, red and muted LEDs, converted to RGB565.
 constexpr uint16_t LED_COLORS[] = {0x262B, 0xED81, 0xEA28, 0x6B8F, 0x0923};
@@ -31,6 +33,8 @@ bool s_colonLit = false;
 uint32_t s_lastSnapshotStamp = 0;
 uint8_t s_lastDeviceCount = 0;
 uint8_t s_lastProbeCount = 0;
+DevicePreference s_lastPreferences[10]{};
+uint8_t s_lastPreferenceCount = 0;
 uint8_t s_cpuPainted[BESZEL_MAX_DEVICES];
 uint8_t s_netPainted[BESZEL_MAX_DEVICES];
 bool s_lastFresh = false;
@@ -62,6 +66,11 @@ void paintNumber(int value, int x, int y, int scale, uint16_t color) {
         }
         x += 6 * scale;
     }
+}
+
+void paintSeconds(int second) {
+    tft.fillRect(SECONDS_X, SECONDS_Y, 34, 23, Theme::BG);
+    paintNumber(second, SECONDS_X, SECONDS_Y, 3, Theme::LILAC);
 }
 
 void paintColon(bool lit) {
@@ -98,6 +107,7 @@ void paintClock(bool valid, const tm& local) {
         tft.drawFastHLine(DATE_X, 34, 33, Theme::LINE);
         paintNumber(local.tm_mday, DATE_X, 39, 3, Theme::INK_DIM);
     }
+    paintSeconds(valid ? local.tm_sec : -1);
     paintColon(valid && local.tm_sec % 2 == 0);
 }
 
@@ -148,12 +158,40 @@ void paintAnimated(const BeszelSnapshot& snapshot, uint8_t beat, bool force) {
     }
 }
 
-void paintDeviceGroups(const BeszelSnapshot& snapshot, uint8_t beat) {
+const DevicePreference* preferenceFor(const Settings& settings, const char* id) {
+    for (uint8_t i = 0; i < settings.devicePreferenceCount; ++i) {
+        if (strcmp(settings.devicePreferences[i].id, id) == 0) return &settings.devicePreferences[i];
+    }
+    return nullptr;
+}
+
+void paintDeviceTags(const Settings& settings, const BeszelSnapshot& snapshot) {
+    static constexpr uint16_t TAG_COLORS[] = {
+        Theme::INK, Theme::AMBER, Theme::MINT, Theme::BLUE, Theme::LILAC
+    };
+    Display::useFont("Silkscreen-12");
+    tft.setTextDatum(TC_DATUM);
+    for (uint8_t i = 0; i < snapshot.deviceCount; ++i) {
+        const BeszelDeviceSquare& device = snapshot.devices[i];
+        const DevicePreference* pref = preferenceFor(settings, device.id);
+        char label[7];
+        if (pref && pref->label[0]) strlcpy(label, pref->label, sizeof(label));
+        else snprintf(label, sizeof(label), "%02u", static_cast<unsigned>(i + 1));
+        const uint8_t color = pref ? min<uint8_t>(pref->color, 4) : 0;
+        const int centerX = Lamps::x(i, snapshot.deviceCount) + Lamps::size(snapshot.deviceCount) / 2;
+        tft.setTextColor(TAG_COLORS[color], Theme::BG);
+        tft.drawString(label, centerX, 77);
+    }
+    tft.setTextDatum(TL_DATUM);
+}
+
+void paintDeviceGroups(const Settings& settings, const BeszelSnapshot& snapshot, uint8_t beat) {
     tft.fillRect(Lamps::BankLeft, CLOCK_RULE_Y + 1, Lamps::BankWidth,
                  PROBE_RULE_Y - CLOCK_RULE_Y - 1, Theme::BG);
     tft.fillRect(Lamps::BankLeft, PROBE_RULE_Y + 1, Lamps::BankWidth,
                  Lamps::FooterY - PROBE_RULE_Y - 1, Theme::BG);
 
+    paintDeviceTags(settings, snapshot);
     for (int i = 0; i < snapshot.deviceCount; ++i) {
         const BeszelDeviceSquare& device = snapshot.devices[i];
         const bool online = device.status == Lamps::Green;
@@ -172,6 +210,8 @@ void paintDeviceGroups(const BeszelSnapshot& snapshot, uint8_t beat) {
     s_lastSnapshotStamp = snapshot.fetchedAtMs;
     s_lastDeviceCount = snapshot.deviceCount;
     s_lastProbeCount = probeCount;
+    s_lastPreferenceCount = settings.devicePreferenceCount;
+    memcpy(s_lastPreferences, settings.devicePreferences, sizeof(s_lastPreferences));
 }
 
 void paintFooter(bool fresh, bool wifiConnected) {
@@ -191,7 +231,7 @@ void Screen::draw(const Settings& settings, const BeszelSnapshot& snapshot,
     s_lastClock = {};
     s_lastTimeValid = LocalClock::read(utc.tv_sec, settings.tzMinutes, s_lastClock);
     paintClock(s_lastTimeValid, s_lastClock);
-    paintDeviceGroups(snapshot, animationBeat(utc, s_lastTimeValid, nowMs));
+    paintDeviceGroups(settings, snapshot, animationBeat(utc, s_lastTimeValid, nowMs));
     paintFooter(snapshot.valid && snapshot.fresh && wifiConnected, wifiConnected);
 }
 
@@ -207,14 +247,18 @@ void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
         paintClock(valid, local);
         s_lastTimeValid = valid;
         s_lastClock = local;
-    } else if (const bool colonLit = valid && local.tm_sec % 2 == 0; colonLit != s_colonLit) {
-        paintColon(colonLit);
+    } else {
+        if (valid && local.tm_sec != s_lastClock.tm_sec) paintSeconds(local.tm_sec);
+        if (const bool colonLit = valid && local.tm_sec % 2 == 0; colonLit != s_colonLit) paintColon(colonLit);
+        s_lastClock.tm_sec = local.tm_sec;
     }
 
     const uint8_t beat = animationBeat(utc, valid, nowMs);
+    const bool preferencesChanged = settings.devicePreferenceCount != s_lastPreferenceCount
+        || memcmp(settings.devicePreferences, s_lastPreferences, sizeof(s_lastPreferences)) != 0;
     if (snapshot.fetchedAtMs != s_lastSnapshotStamp || snapshot.deviceCount != s_lastDeviceCount
-        || snapshot.icmpCount + snapshot.tcpCount != s_lastProbeCount) {
-        paintDeviceGroups(snapshot, beat);
+        || snapshot.icmpCount + snapshot.tcpCount != s_lastProbeCount || preferencesChanged) {
+        paintDeviceGroups(settings, snapshot, beat);
     } else {
         paintAnimated(snapshot, beat, false);
     }

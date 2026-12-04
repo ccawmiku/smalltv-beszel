@@ -6,6 +6,8 @@ static constexpr int BESZEL_MAX_NETWORK_ITEMS = 16;
 
 // Visual levels: 0=green, 1=yellow, 2=red/gray, 3=unknown.
 struct BeszelDeviceSquare {
+    char id[16] = "";
+    char name[24] = "";
     uint8_t status = 3;  // online/pending/down/paused or unknown
     uint8_t load = 3;    // green/yellow/red
     uint8_t ram = 3;     // green/yellow/red
@@ -41,5 +43,6 @@ struct BeszelSnapshot {
 
 namespace Beszel {
     bool fetch(const String& url, BeszelSnapshot& out);
+    void applyDeviceOrder(BeszelSnapshot& snapshot, const String& order);
     int lastHttpStatus();
 }

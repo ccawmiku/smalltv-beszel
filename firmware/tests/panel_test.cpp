@@ -15,14 +15,15 @@ int main() {
                 assert(Lamps::x(i - 1, count) + Lamps::size(count) < Lamps::x(i, count));
             }
             const int y = Lamps::y(Lamps::probeY(i, count), count);
-            assert(y > 167 && y + Lamps::size(count) <= 231);
+            assert(y > 167 && y + Lamps::size(count) <= 235);
         }
     }
     assert(Lamps::columns(11) == 6 && Lamps::columns(32) == 8);
 
     using namespace Lamps;
-    assert(beat(0) == 0 && beat(499) == 0 && beat(500) == 1);
-    assert(beat(999) == 1 && beat(1000) == 2 && beat(1500) == 3 && beat(2000) == 0);
+    assert(beat(0) == 0 && beat(124) == 0 && beat(125) == 1);
+    assert(beat(249) == 1 && beat(250) == 2 && beat(375) == 3);
+    assert(beat(499) == 3 && beat(500) == 0 && beat(625) == 1);
     assert(cpu(Red, 1, 2) == Red && cpu(Yellow, 99, 1) == Yellow);
     assert(cpu(Gray, 0, 0) == Gray && cpu(Green, -1, 0) == Gray);
     assert(cpu(Green, 15, 3) == Green && cpu(Green, 0, 2) == Green);

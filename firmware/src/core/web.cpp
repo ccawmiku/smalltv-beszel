@@ -40,6 +40,22 @@ static void settingsDoc(JsonDocument& doc, const Settings& s, bool masked) {
     doc["wifiSSID"] = s.wifiSSID;
     doc["wifiPass"] = masked && !s.wifiPass.isEmpty() ? String("***") : s.wifiPass;
     doc["bridgeUrl"] = s.bridgeUrl;
+    JsonArray deviceOrder = doc["deviceOrder"].to<JsonArray>();
+    int start = 0;
+    while (start < static_cast<int>(s.deviceOrder.length())) {
+        const int comma = s.deviceOrder.indexOf(',', start);
+        const int end = comma < 0 ? s.deviceOrder.length() : comma;
+        deviceOrder.add(s.deviceOrder.substring(start, end));
+        if (comma < 0) break;
+        start = comma + 1;
+    }
+    JsonArray preferences = doc["devicePreferences"].to<JsonArray>();
+    for (uint8_t i = 0; i < s.devicePreferenceCount; ++i) {
+        JsonObject item = preferences.add<JsonObject>();
+        item["id"] = s.devicePreferences[i].id;
+        item["label"] = s.devicePreferences[i].label;
+        item["color"] = s.devicePreferences[i].color;
+    }
     doc["refreshSec"] = s.refreshSec;
     doc["brightness"] = s.brightness;
     doc["tzMinutes"] = s.tzMinutes;
@@ -84,6 +100,8 @@ static void handleState() {
     JsonArray deviceItems = devices["items"].to<JsonArray>();
     for (uint8_t i = 0; i < snapshot->deviceCount; ++i) {
         JsonObject item = deviceItems.add<JsonObject>();
+        item["id"] = snapshot->devices[i].id;
+        item["name"] = snapshot->devices[i].name;
         item["s"] = snapshot->devices[i].status;
         item["l"] = snapshot->devices[i].load;
         item["r"] = snapshot->devices[i].ram;
@@ -121,6 +139,54 @@ static void applyString(JsonDocument& doc, const char* key, String& target, bool
     target = text;
 }
 
+static bool applyDeviceOrder(JsonVariant value, String& target) {
+    if (!value.is<JsonArray>()) return false;
+    JsonArrayConst items = value.as<JsonArrayConst>();
+    if (items.size() > 10) return false;
+    String packed;
+    for (JsonVariantConst item : items) {
+        if (!item.is<const char*>()) return false;
+        const char* id = item.as<const char*>();
+        const size_t length = strlen(id);
+        if (!length || length >= 16 || strchr(id, ',')) return false;
+        String wrapped = "," + packed + ",";
+        if (wrapped.indexOf(String(",") + id + ",") >= 0) return false;
+        if (!packed.isEmpty()) packed += ',';
+        packed += id;
+    }
+    target = packed;
+    return true;
+}
+
+static bool applyDevicePreferences(JsonVariant value, Settings& target) {
+    if (!value.is<JsonArray>()) return false;
+    JsonArrayConst items = value.as<JsonArrayConst>();
+    if (items.size() > 10) return false;
+    DevicePreference next[10];
+    uint8_t count = 0;
+    for (JsonVariantConst item : items) {
+        if (!item.is<JsonObjectConst>()) return false;
+        const char* id = item["id"] | "";
+        const char* label = item["label"] | "";
+        const int color = item["color"] | 0;
+        const size_t idLength = strlen(id), labelLength = strlen(label);
+        if (!idLength || idLength >= sizeof(next[0].id) || labelLength > 2 || color < 0 || color > 4) return false;
+        for (size_t i = 0; i < labelLength; ++i) {
+            const char ch = label[i];
+            if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+                || (ch >= '0' && ch <= '9'))) return false;
+        }
+        for (uint8_t i = 0; i < count; ++i) if (strcmp(next[i].id, id) == 0) return false;
+        strlcpy(next[count].id, id, sizeof(next[count].id));
+        strlcpy(next[count].label, label, sizeof(next[count].label));
+        next[count].color = static_cast<uint8_t>(color);
+        ++count;
+    }
+    memcpy(target.devicePreferences, next, sizeof(next));
+    target.devicePreferenceCount = count;
+    return true;
+}
+
 static void handlePostSettings() {
     if (!requireAuth()) return;
     JsonDocument doc;
@@ -134,6 +200,15 @@ static void handlePostSettings() {
     applyString(doc, "wifiSSID", updated.wifiSSID, false);
     applyString(doc, "wifiPass", updated.wifiPass, true);
     applyString(doc, "bridgeUrl", updated.bridgeUrl, false);
+    if (!doc["deviceOrder"].isNull() && !applyDeviceOrder(doc["deviceOrder"], updated.deviceOrder)) {
+        sendError(400, "设备排序格式错误");
+        return;
+    }
+    if (!doc["devicePreferences"].isNull()
+        && !applyDevicePreferences(doc["devicePreferences"], updated)) {
+        sendError(400, "设备标签或颜色格式错误");
+        return;
+    }
     const JsonVariant webPassword = doc["webPassword"];
     if (!webPassword.isNull()) {
         if (!webPassword.is<const char*>()) {

@@ -8,9 +8,11 @@ const P = {
   leds:['#22c55e', '#eab308', '#ef4444', '#6b7280', '#082418']
 };
 const GREEN = 0, YELLOW = 1, RED = 2, GRAY = 3, DIM = 4;
-const BANK_LEFT = 51, BANK_WIDTH = 182, COLUMNS = 10, PROBE_PITCH = 15;
-const BEAT_MS = 500, NET_BLINK_ABOVE_BPS = 500000;
-const ROW = { CPU: 87, LOAD: 109, RAM: 131, NET: 153, PING: 178 };
+const BANK_LEFT = 51, BANK_WIDTH = 182, COLUMNS = 10, PROBE_PITCH = 11;
+const BEAT_MS = 125, NET_BLINK_ABOVE_BPS = 500000;
+const ROW = { CPU: 102, LOAD: 123, RAM: 144, NET: 165, PING: 190 };
+const TAG_COLORS = ['#fff8e8', '#ffd23f', '#8fe574', '#3b82f6', '#c385ff'];
+const TAG_NAMES = ['白色', '黄色', '绿色', '蓝色', '紫色'];
 const LABEL_COLOR = { CPU: P.ink, LOAD: P.amber, RAM: P.lilac, NET: P.mint, PING: P.sky };
 const DIGITS = [
   [14, 17, 19, 21, 25, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 2, 4, 8, 31],
@@ -22,6 +24,8 @@ let settings = null;
 let latestState = null;
 let stateReceivedAt = 0;
 let clockFontReady = false;
+let deviceOrder = [];
+let devicePreferences = [];
 
 function setMessage(text, error = false) {
   const el = $('#message');
@@ -39,13 +43,16 @@ function columns(count) {
   return Math.ceil(count / Math.ceil(count / COLUMNS));
 }
 
-function lamp(index, count, center, level) {
+function lampX(index, count) {
   const cols = columns(count);
   const size = count <= 4 ? 19 : count <= 7 ? 16 : 13;
   const span = BANK_WIDTH - size;
-  const x = BANK_LEFT + (cols <= 1
-    ? Math.floor(span / 2)
-    : Math.round(index % cols * span / (cols - 1)));
+  return BANK_LEFT + (cols <= 1 ? Math.floor(span / 2) : Math.round(index % cols * span / (cols - 1)));
+}
+
+function lamp(index, count, center, level) {
+  const size = count <= 4 ? 19 : count <= 7 ? 16 : 13;
+  const x = lampX(index, count);
   const y = center - Math.floor(size / 2);
   rect(x, y, size, size, P.leds[level]);
 }
@@ -120,18 +127,20 @@ function drawTime(d) {
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.fillStyle = hourColor;
-    ctx.fillText(hh, 16, 58);
+    ctx.fillText(hh, 4, 58);
     ctx.fillStyle = minuteColor;
-    ctx.fillText(mm, 107, 58);
+    ctx.fillText(mm, 88, 58);
   } else {
-    paintNumber(d?.getUTCHours(), 20, 14, hourColor, 6);
-    paintNumber(d?.getUTCMinutes(), 111, 14, minuteColor, 6);
+    paintNumber(d?.getUTCHours(), 4, 14, hourColor, 6);
+    paintNumber(d?.getUTCMinutes(), 88, 14, minuteColor, 6);
   }
   if (d) {
     if (d.getUTCSeconds() % 2 === 0) {
-      rect(91, 23, 7, 7, P.colon);
-      rect(91, 43, 7, 7, P.colon);
+      rect(76, 23, 7, 7, P.colon);
+      rect(76, 43, 7, 7, P.colon);
     }
+    rect(160, 43, 34, 23, P.bg);
+    paintNumber(d.getUTCSeconds(), 160, 44, '#c385ff', 3);
     paintNumber(d.getUTCMonth() + 1, 195, 9, P.ink);
     rect(195, 34, 33, 1, P.line);
     paintNumber(d.getUTCDate(), 195, 39, P.dim);
@@ -141,6 +150,19 @@ function drawTime(d) {
   if (timeLabel.textContent !== label) timeLabel.textContent = label;
 }
 
+function deviceKey(device) {
+  return String(device.id || device.name || '');
+}
+
+function orderedDevices(items) {
+  const list = [...items].slice(0, COLUMNS);
+  if (!deviceOrder.length) return list;
+  const rank = new Map(deviceOrder.map((id, index) => [id, index]));
+  return list.map((item, index) => ({ item, index }))
+    .sort((a, b) => (rank.get(deviceKey(a.item)) ?? 999) - (rank.get(deviceKey(b.item)) ?? 999) || a.index - b.index)
+    .map(({ item }) => item);
+}
+
 function drawPreview(state) {
   const elapsed = Math.max(0, performance.now() - stateReceivedAt);
   const uptime = state.uptime_ms ?? (state.uptime_s || 0) * 1000;
@@ -148,7 +170,7 @@ function drawPreview(state) {
   const hasTime = state.time_synced || epoch > 1000000000000;
   const clock = hasTime ? epoch + elapsed : null;
   const beat = Math.floor((clock ?? ((uptime + elapsed) >>> 0)) / BEAT_MS) % 4;
-  const devices = (state.devices?.items ?? fallbackDevices(state)).slice(0, COLUMNS);
+  const devices = orderedDevices(state.devices?.items ?? fallbackDevices(state));
   const icmp = (state.network?.icmp || []).slice(0, 16);
   const tcp = (state.network?.tcp || []).slice(0, 16);
 
@@ -156,7 +178,7 @@ function drawPreview(state) {
   drawTime(clock === null ? null : new Date(clock + (settings?.tzMinutes ?? 480) * 60000));
   for (let x = 8; x < 233; x += 5) {
     rect(x, 72, 1, 1, P.line);
-    rect(x, 167, 1, 1, P.line);
+    rect(x, 178, 1, 1, P.line);
   }
   ctx.font = '12px Silkscreen';
   ctx.textAlign = 'left';
@@ -167,6 +189,13 @@ function drawPreview(state) {
   }
 
   devices.forEach((device, index) => {
+    const pref = devicePreferences.find(item => item.id === deviceKey(device));
+    const label = (pref?.label || String(index + 1).padStart(2, '0')).slice(0, 2);
+    const color = TAG_COLORS[Math.max(0, Math.min(4, pref?.color || 0))];
+    const size = devices.length <= 4 ? 19 : devices.length <= 7 ? 16 : 13;
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.fillText(label, lampX(index, devices.length) + size / 2, 82);
     const status = level(device.s);
     lamp(index, devices.length, ROW.CPU, cpuLevel(status, device.c, beat));
     lamp(index, devices.length, ROW.LOAD, status === GREEN ? level(device.l) : GRAY);
@@ -180,8 +209,101 @@ function drawPreview(state) {
     lamp(index, probes.length, y, level(point.v, probeLevel(point, index >= icmp.length)));
   });
   const footer = state.wifi !== 'connected' ? GRAY : state.bridge_valid && state.bridge_fresh ? GREEN : YELLOW;
-  rect(8, 234, 225, 2, P.leds[footer]);
+  rect(8, 236, 225, 2, P.leds[footer]);
 }
+
+function ensureDevicePreferences(devices) {
+  for (let i = 0; i < devices.length; i++) {
+    const id = deviceKey(devices[i]);
+    if (!id || devicePreferences.some(item => item.id === id)) continue;
+    devicePreferences.push({ id, label: String(i + 1).padStart(2, '0'), color: 0 });
+  }
+}
+
+function renderDeviceOrder() {
+  const list = $('#device-order');
+  const empty = $('#device-order-empty');
+  if (document.activeElement && list.contains?.(document.activeElement)
+    && document.activeElement.matches('input,select')) return;
+  const items = latestState?.devices?.items || [];
+  if (!items.length) {
+    list.innerHTML = '';
+    empty.hidden = false;
+    return;
+  }
+  const devices = orderedDevices(items);
+  ensureDevicePreferences(devices);
+  deviceOrder = devices.map(deviceKey).filter(Boolean);
+  empty.hidden = true;
+  list.innerHTML = devices.map((device, index) => {
+    const id = deviceKey(device);
+    const pref = devicePreferences.find(item => item.id === id) || { label: '', color: 0 };
+    const color = Math.max(0, Math.min(4, Number(pref.color) || 0));
+    return `<li class="device-row" data-id="${escapeHtml(id)}">
+      <span class="device-slot">${String(index + 1).padStart(2, '0')}</span>
+      <strong class="device-name">${escapeHtml(device.name || id || '未命名设备')}</strong>
+      <label class="device-edit">屏幕标记<input data-field="label" value="${escapeHtml(pref.label || '')}" maxlength="2" pattern="[A-Za-z0-9]{0,2}" title="输入两个以内的英文字母或数字" placeholder="${String(index + 1).padStart(2, '0')}"></label>
+      <label class="device-edit">颜色<select data-field="color" class="device-color-${['white','yellow','green','blue','purple'][color]}">${TAG_NAMES.map((name, value) => `<option value="${value}" ${value === color ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
+      <span class="device-move"><button type="button" class="quiet" data-move="up" aria-label="上移" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="quiet" data-move="down" aria-label="下移" ${index === devices.length - 1 ? 'disabled' : ''}>↓</button></span>
+    </li>`;
+  }).join('');
+}
+
+async function saveDeviceSetup() {
+  const list = $('#device-order');
+  list.classList.add('device-order-saving');
+  try {
+    await fetchJson('/api/settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceOrder, devicePreferences })
+    });
+    if (settings) {
+      settings.deviceOrder = [...deviceOrder];
+      settings.devicePreferences = devicePreferences.map(item => ({ ...item }));
+    }
+    if (latestState) renderState(latestState);
+    setMessage('设备灯位、标签和颜色已保存');
+  } catch (error) {
+    setMessage(`设备设置保存失败：${error.message}`, true);
+  } finally {
+    list.classList.remove('device-order-saving');
+  }
+}
+
+$('#device-order').addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-move]');
+  if (!button) return;
+  const id = button.closest('[data-id]').dataset.id;
+  const index = deviceOrder.indexOf(id);
+  const next = index + (button.dataset.move === 'up' ? -1 : 1);
+  if (index < 0 || next < 0 || next >= deviceOrder.length) return;
+  [deviceOrder[index], deviceOrder[next]] = [deviceOrder[next], deviceOrder[index]];
+  renderDeviceOrder();
+  if (latestState) drawPreview(latestState);
+  await saveDeviceSetup();
+});
+
+$('#device-order').addEventListener('change', async (event) => {
+  const input = event.target.closest('[data-field]');
+  if (!input) return;
+  const row = input.closest('[data-id]');
+  const pref = devicePreferences.find(item => item.id === row.dataset.id);
+  if (!pref) return;
+  if (input.dataset.field === 'label') {
+    const label = input.value.trim().toUpperCase();
+    if (!/^[A-Z0-9]{0,2}$/.test(label)) {
+      setMessage('设备标记只能使用两个以内的英文字母或数字', true);
+      input.value = pref.label;
+      return;
+    }
+    pref.label = label;
+  } else {
+    pref.color = Number(input.value);
+  }
+  renderDeviceOrder();
+  if (latestState) drawPreview(latestState);
+  await saveDeviceSetup();
+});
 
 function renderState(state) {
   latestState = state;
@@ -201,6 +323,7 @@ function renderState(state) {
     ['Bridge', `${state.bridge_error || '正常'} · HTTP ${state.bridge_http || 0}`]
   ];
   $('#state').innerHTML = rows.map(([k,v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join('');
+  renderDeviceOrder();
   drawPreview(state);
 }
 
@@ -226,6 +349,10 @@ async function loadState() {
 
 function applySettings(data) {
   settings = data;
+  deviceOrder = Array.isArray(data.deviceOrder) ? data.deviceOrder.map(String) : [];
+  devicePreferences = Array.isArray(data.devicePreferences) ? data.devicePreferences.map(item => ({
+    id: String(item.id || ''), label: String(item.label || ''), color: Number(item.color) || 0
+  })) : [];
   for (const field of ['wifiSSID','wifiPass','bridgeUrl','refreshSec','brightness','tzMinutes']) {
     if (form.elements[field]) form.elements[field].value = data[field] ?? '';
   }
@@ -236,7 +363,10 @@ function applySettings(data) {
   form.elements.nightBrightness.value = data.nightBrightness ?? 15;
   $('#brightnessOut').textContent = `${form.elements.brightness.value}%`;
   $('#nightBrightnessOut').textContent = `${form.elements.nightBrightness.value}%`;
-  if (latestState) drawPreview(latestState);
+  if (latestState) {
+    renderDeviceOrder();
+    drawPreview(latestState);
+  }
 }
 
 function formatTimeInput(minutes) {

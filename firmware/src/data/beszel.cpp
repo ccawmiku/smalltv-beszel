@@ -91,6 +91,10 @@ static bool parseDevices(JsonObject devices, BeszelSnapshot& out) {
     for (JsonObject item : items) {
         if (out.deviceCount >= BESZEL_MAX_DEVICES) break;
         BeszelDeviceSquare& dst = out.devices[out.deviceCount++];
+        const char* id = item["id"] | "";
+        const char* name = item["name"] | "";
+        strlcpy(dst.id, id, sizeof(dst.id));
+        strlcpy(dst.name, name, sizeof(dst.name));
         dst.status = visualLevel(item["s"]);
         dst.load = visualLevel(item["l"]);
         dst.ram = visualLevel(item["r"]);
@@ -106,6 +110,10 @@ static bool parseLegacyHosts(JsonArray hosts, BeszelSnapshot& out) {
     for (JsonObject host : hosts) {
         if (out.deviceCount >= BESZEL_MAX_DEVICES) break;
         BeszelDeviceSquare& dst = out.devices[out.deviceCount++];
+        const char* id = host["id"] | "";
+        const char* name = host["name"] | "";
+        strlcpy(dst.id, id, sizeof(dst.id));
+        strlcpy(dst.name, name, sizeof(dst.name));
         dst.status = hostStatusLevel(host["status"] | "");
         dst.load = hostLoadLevel(host);
         dst.ram = hostRamLevel(host);
@@ -227,6 +235,32 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
         settimeofday(&tv, nullptr);
     }
     return true;
+}
+
+void Beszel::applyDeviceOrder(BeszelSnapshot& snapshot, const String& order) {
+    if (snapshot.deviceCount < 2 || order.isEmpty()) return;
+    bool used[BESZEL_MAX_DEVICES] = {};
+    BeszelDeviceSquare sorted[BESZEL_MAX_DEVICES];
+    uint8_t count = 0;
+    int start = 0;
+    while (start < static_cast<int>(order.length()) && count < snapshot.deviceCount) {
+        const int comma = order.indexOf(',', start);
+        const int end = comma < 0 ? order.length() : comma;
+        const String wanted = order.substring(start, end);
+        for (uint8_t i = 0; i < snapshot.deviceCount; ++i) {
+            if (!used[i] && snapshot.devices[i].id[0] && wanted == snapshot.devices[i].id) {
+                sorted[count++] = snapshot.devices[i];
+                used[i] = true;
+                break;
+            }
+        }
+        if (comma < 0) break;
+        start = comma + 1;
+    }
+    for (uint8_t i = 0; i < snapshot.deviceCount; ++i) {
+        if (!used[i]) sorted[count++] = snapshot.devices[i];
+    }
+    for (uint8_t i = 0; i < snapshot.deviceCount; ++i) snapshot.devices[i] = sorted[i];
 }
 
 int Beszel::lastHttpStatus() {
