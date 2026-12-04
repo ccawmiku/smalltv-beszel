@@ -13,7 +13,8 @@ def read(path):
 screen = read('ui/screen.cpp')
 assert 'tft.fillRect(TIME_X, TIME_Y, TIME_W, TIME_H, Theme::BG);' in screen
 assert 'Display::useFont("VT323-86")' in screen
-assert 'paintDeviceGroups(settings, snapshot, beat);' in screen
+assert 'paintDeviceGroups(settings, snapshot, beat, nowMs);' in screen
+assert 'HISTORY_POINTS = 288' in screen and 'HISTORY_SAMPLE_MS = 5UL * 60 * 1000' in screen
 tick = screen.split('void Screen::tick(', 1)[1]
 assert 'Display::clear()' not in tick and 'tft.fillScreen(' not in tick
 
@@ -25,9 +26,9 @@ assert 'MAX_BRIDGE_BYTES = 8192' in beszel
 assert 'bridge size rejected' in beszel
 
 web = read('core/web.cpp')
-assert 'server.authenticate(WEB_USER, mainWebPassword())' in web
-assert 'updater.setup(&server, "/update", WEB_USER, mainWebPassword())' in web
-assert 'webPasswordChanged ||' in web
+assert 'server.authenticate(' not in web
+assert 'requestAuthentication(' not in web
+assert 'updater.setup(&server, "/update");' in web
 settings_response = web.split('static void settingsDoc(', 1)[1].split('static void handleState()', 1)[0]
 assert 'webPassword' not in settings_response and 'web_password' not in settings_response
 for route in ('/api/state', '/api/settings', '/api/export', '/api/import', '/api/reboot'):
@@ -39,8 +40,7 @@ assert 'strcmp(schema, "smalltv-beszel/1") != 0' in storage
 assert 'Old glimmer configurations are never imported' in storage
 
 main = read('main.cpp')
-assert 'WiFi.softAP(mainSetupApSsid(), mainDevicePassword());' in main
-assert 'mainDevicePassword' in main
-assert 'g_settings.webPassword.isEmpty() ? mainDevicePassword() : g_settings.webPassword.c_str()' in main
+assert 'WiFi.softAP(mainSetupApSsid());' in main
+assert 'WiFi.softAP(mainSetupApSsid(), mainDevicePassword());' not in main
 
 print('security/redraw guards: passed')

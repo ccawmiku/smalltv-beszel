@@ -13,7 +13,7 @@ namespace Lamps {
     constexpr int RamY = 144;
     constexpr int NetY = 165;
     constexpr int ProbeY = 190;
-    constexpr int FooterY = 236;
+    constexpr int FooterY = 234;
     constexpr uint32_t BeatMs = 125;
     constexpr int64_t NetBlinkAboveBPS = 500000;
 

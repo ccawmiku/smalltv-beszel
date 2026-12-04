@@ -88,13 +88,17 @@ static bool parseDevices(JsonObject devices, BeszelSnapshot& out) {
     JsonArray items = devices["items"].as<JsonArray>();
     if (items.isNull()) return false;
     out.deviceCount = 0;
+    uint8_t sourceIndex = 0;
     for (JsonObject item : items) {
         if (out.deviceCount >= BESZEL_MAX_DEVICES) break;
         BeszelDeviceSquare& dst = out.devices[out.deviceCount++];
         const char* id = item["id"] | "";
         const char* name = item["name"] | "";
-        strlcpy(dst.id, id, sizeof(dst.id));
-        strlcpy(dst.name, name, sizeof(dst.name));
+        if (!id[0]) snprintf(dst.id, sizeof(dst.id), "slot-%u", static_cast<unsigned>(sourceIndex + 1));
+        else strlcpy(dst.id, id, sizeof(dst.id));
+        if (!name[0]) snprintf(dst.name, sizeof(dst.name), "设备%u", static_cast<unsigned>(sourceIndex + 1));
+        else strlcpy(dst.name, name, sizeof(dst.name));
+        ++sourceIndex;
         dst.status = visualLevel(item["s"]);
         dst.load = visualLevel(item["l"]);
         dst.ram = visualLevel(item["r"]);

@@ -105,8 +105,8 @@ static bool tryConnect() {
 static void startApMode() {
     g_apMode = true;
     WiFi.mode(WIFI_AP);
-    WiFi.softAP(mainSetupApSsid(), mainDevicePassword());
-    Display::drawSetupMode(mainSetupApSsid(), WiFi.softAPIP().toString().c_str(), mainDevicePassword());
+    WiFi.softAP(mainSetupApSsid());
+    Display::drawSetupMode(mainSetupApSsid(), WiFi.softAPIP().toString().c_str());
 }
 
 static void fetchBeszel() {

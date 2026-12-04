@@ -496,7 +496,8 @@ func TestNetworkFailureKeepsLastSnapshot(t *testing.T) {
 }
 
 func TestHealthAndUnsupportedRoutes(t *testing.T) {
-	_, upstream := newUpstreamFixture(t, testReply{status: http.StatusOK, body: "{\"items\":[]}"})
+	systems := `{"items":[{"id":"node-1","name":"Node One","status":"up","info":{"cpu":1,"mp":2,"dp":3},"updated":1}]}`
+	_, upstream := newUpstreamFixture(t, testReply{status: http.StatusOK, body: systems})
 	clock := &testClock{now: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)}
 	bridge := newTestBridge(t, upstream.URL, clock)
 	front := httptest.NewServer(bridge.Handler())
@@ -506,10 +507,25 @@ func TestHealthAndUnsupportedRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("healthz status = %d", resp.StatusCode)
 	}
+	var health struct {
+		Status string `json:"status"`
+		Schema int `json:"schema"`
+		Fresh bool `json:"fresh"`
+		Devices int `json:"devices"`
+		Named int `json:"named_devices"`
+		Identified int `json:"identified_devices"`
+		Legacy int `json:"legacy_hosts"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+		t.Fatalf("decode healthz: %v", err)
+	}
+	if health.Status != "ok" || health.Schema != snapshotSchema || !health.Fresh || health.Devices != 1 || health.Named != 1 || health.Identified != 1 || health.Legacy != 1 {
+		t.Fatalf("healthz = %+v, want one fresh named and identified device", health)
+	}
+	resp.Body.Close()
 
 	resp, err = http.Get(front.URL + "/not-allowed")
 	if err != nil {

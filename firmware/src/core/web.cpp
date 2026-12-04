@@ -16,9 +16,7 @@ static Settings* pSettings = nullptr;
 static constexpr const char* WEB_USER = "admin";
 
 static bool requireAuth() {
-    if (server.authenticate(WEB_USER, mainWebPassword())) return true;
-    server.requestAuthentication(BASIC_AUTH, "SmallTV Beszel");
-    return false;
+    return true;
 }
 
 static void sendJson(JsonDocument& doc) {
@@ -368,7 +366,7 @@ void Web::begin(Settings& settings) {
         if (!requireAuth()) return;
         server.send_P(200, "text/html; charset=utf-8", RECOVERY_PAGE);
     });
-    updater.setup(&server, "/update", WEB_USER, mainWebPassword());
+    updater.setup(&server, "/update");
     // ESP8266HTTPUpdateServer writes via Update.write(); its progress callback is
     // not guaranteed to fire. Keep OTA UI independent from upload timing.
 

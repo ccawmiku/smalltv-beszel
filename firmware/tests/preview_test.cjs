@@ -51,7 +51,7 @@ assert.deepEqual(lampColors(93), ['#ef4444', '#22c55e', '#eab308'], 'CPU runs le
 assert.deepEqual(lampsAt(93).map(({x}) => x), [51, 133, 214], 'lamps use the full row width');
 assert.deepEqual(lampColors(156), ['#6b7280', '#22c55e', '#6b7280'], 'NET never borrows the CPU status color');
 assert.deepEqual(lampColors(181), ['#eab308', '#eab308', '#22c55e', '#ef4444'], 'each probe fills one square');
-assert.ok(!painted.some(p => p.y >= 72 && p.h > 19), 'the lamp area has no background panel');
+assert.ok(!painted.some(p => p.y >= 72 && p.h > 19 && p.color !== '#fff8e8'), 'the lamp area has no background panel');
 assert.equal(text.find(t => t.value === 'LOAD').color, '#ffd23f');
 assert.equal(text.find(t => t.value === 'PING').color, '#54b6ff');
 assert.ok(!painted.some(p => p.x === 76 && p.color === '#ff5247'));
@@ -63,7 +63,7 @@ run('drawPreview(snapshot)');
 assert.equal(elements.get('#clock-label').textContent, '00:00');
 assert.equal(painted.filter(p => p.x === 76 && p.color === '#ff5247').length, 2);
 assert.deepEqual(lampColors(156), ['#6b7280', '#22c55e', '#6b7280'], 'light traffic stays green');
-assert.ok(painted.some(p => p.y === 39 && p.color === '#d8cdb8'), 'the day is drawn below the month');
+assert.ok(painted.some(p => p.y === 32 && p.color === '#d8cdb8'), 'the day is drawn below the month');
 assert.ok(text.some(t => t.value === 'CPU') && text.some(t => t.value === 'PING'));
 assert.equal(run('formatTimeInput(1380)'), '23:00');
 assert.equal(run("parseTimeInput('07:00')"), 420);

@@ -14,7 +14,7 @@ namespace Display {
 
     // High-level scenes
     void drawSplash(const char* line);             // animated startup screen
-    void drawSetupMode(const char* ap, const char* ip, const char* password);
+    void drawSetupMode(const char* ap, const char* ip);
     void drawConnecting(const char* ssid, int attempt);
     void drawError(const char* title, const char* msg);
 

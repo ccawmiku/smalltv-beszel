@@ -182,11 +182,43 @@ func (b *Bridge) Handler() http.Handler {
 	return mux
 }
 
-func (b *Bridge) handleHealth(w http.ResponseWriter, _ *http.Request) {
+func (b *Bridge) handleHealth(w http.ResponseWriter, r *http.Request) {
+	snapshot := b.getSnapshot(r.Context())
+	named, identified := 0, 0
+	for _, item := range snapshot.Devices.Items {
+		if item.Name != "" {
+			named++
+		}
+		if item.ID != "" {
+			identified++
+		}
+	}
+	age := time.Since(time.Unix(snapshot.TS, 0)).Seconds()
+	if age < 0 {
+		age = 0
+	}
+	status := struct {
+		Status           string  `json:"status"`
+		Schema           int     `json:"schema"`
+		Fresh            bool    `json:"fresh"`
+		Devices          int     `json:"devices"`
+		NamedDevices     int     `json:"named_devices"`
+		IdentifiedDevices int    `json:"identified_devices"`
+		LegacyHosts      int     `json:"legacy_hosts"`
+		ICMPMonitors     int     `json:"icmp_monitors"`
+		TCPMonitors      int     `json:"tcp_monitors"`
+		SnapshotAge      float64 `json:"snapshot_age_seconds"`
+	}{
+		Status: "ok", Schema: snapshot.Schema, Fresh: snapshot.Fresh,
+		Devices: snapshot.Devices.Total, NamedDevices: named, IdentifiedDevices: identified,
+		LegacyHosts: len(snapshot.Hosts), ICMPMonitors: len(snapshot.Network.ICMP),
+		TCPMonitors: len(snapshot.Network.TCP), SnapshotAge: age,
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, "{\"status\":\"ok\"}\n")
+	if err := json.NewEncoder(w).Encode(status); err != nil {
+		return
+	}
 }
 
 func (b *Bridge) handleSnapshot(w http.ResponseWriter, r *http.Request) {

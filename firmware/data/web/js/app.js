@@ -11,6 +11,9 @@ const GREEN = 0, YELLOW = 1, RED = 2, GRAY = 3, DIM = 4;
 const BANK_LEFT = 51, BANK_WIDTH = 182, COLUMNS = 10, PROBE_PITCH = 11;
 const BEAT_MS = 125, NET_BLINK_ABOVE_BPS = 500000;
 const ROW = { CPU: 102, LOAD: 123, RAM: 144, NET: 165, PING: 190 };
+const HISTORY = { x: 10, y: 207, width: 220, height: 25, sampleMs: 300000, points: 288 };
+let previewHistory = [];
+let lastPreviewSample = 0;
 const TAG_COLORS = ['#fff8e8', '#ffd23f', '#8fe574', '#3b82f6', '#c385ff'];
 const TAG_NAMES = ['白色', '黄色', '绿色', '蓝色', '紫色'];
 const LABEL_COLOR = { CPU: P.ink, LOAD: P.amber, RAM: P.lilac, NET: P.mint, PING: P.sky };
@@ -139,28 +142,68 @@ function drawTime(d) {
       rect(76, 23, 7, 7, P.colon);
       rect(76, 43, 7, 7, P.colon);
     }
-    rect(160, 43, 34, 23, P.bg);
-    paintNumber(d.getUTCSeconds(), 160, 44, '#c385ff', 3);
-    paintNumber(d.getUTCMonth() + 1, 195, 9, P.ink);
-    rect(195, 34, 33, 1, P.line);
-    paintNumber(d.getUTCDate(), 195, 39, P.dim);
+    rect(164, 48, 24, 16, P.bg);
+    paintNumber(d.getUTCSeconds(), 164, 48, '#c385ff', 2);
+    paintNumber(d.getUTCMonth() + 1, 204, 2, P.ink);
+    rect(204, 27, 33, 1, P.line);
+    paintNumber(d.getUTCDate(), 204, 32, P.dim);
   }
   const timeLabel = $('#clock-label');
   const label = `${hh}:${mm}`;
   if (timeLabel.textContent !== label) timeLabel.textContent = label;
 }
 
-function deviceKey(device) {
-  return String(device.id || device.name || '');
+function deviceKey(device, index = 0) {
+  return String(device._slotKey || device.id || device.name || `slot-${index + 1}`);
+}
+
+function displayDeviceName(device, index) {
+  return String(device.name || device.id || `上游设备 ${index + 1}`);
 }
 
 function orderedDevices(items) {
-  const list = [...items].slice(0, COLUMNS);
-  if (!deviceOrder.length) return list;
+  const list = [...items].slice(0, COLUMNS).map((item, index) => {
+    const keyed = { ...item, _slotKey: deviceKey(item, index) };
+    return { item: keyed, key: keyed._slotKey, index };
+  });
+  if (!deviceOrder.length) return list.map(entry => entry.item);
   const rank = new Map(deviceOrder.map((id, index) => [id, index]));
-  return list.map((item, index) => ({ item, index }))
-    .sort((a, b) => (rank.get(deviceKey(a.item)) ?? 999) - (rank.get(deviceKey(b.item)) ?? 999) || a.index - b.index)
+  return list.sort((a, b) => (rank.get(a.key) ?? 999) - (rank.get(b.key) ?? 999) || a.index - b.index)
     .map(({ item }) => item);
+}
+
+function drawPixelLine(x0, y0, x1, y1, color) {
+  let dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+  let dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+  let error = dx + dy;
+  while (true) {
+    rect(x0, y0, 1, 1, color);
+    if (x0 === x1 && y0 === y1) break;
+    const twice = 2 * error;
+    if (twice >= dy) { error += dy; x0 += sx; }
+    if (twice <= dx) { error += dx; y0 += sy; }
+  }
+}
+
+function drawHistory(devices, selected, now) {
+  const history = previewHistory;
+  if (!history.length) history.push(devices.map(device => Number.isFinite(device.c) ? device.c : null));
+  if (now - lastPreviewSample >= HISTORY.sampleMs) {
+    history.push(devices.map(device => Number.isFinite(device.c) ? device.c : null));
+    if (history.length > HISTORY.points) history.shift();
+    lastPreviewSample = now;
+  }
+  if (selected < 0 || selected >= devices.length) return;
+  const span = HISTORY.points - history.length;
+  let previous = null;
+  history.forEach((sample, index) => {
+    const value = sample[selected];
+    if (!Number.isFinite(value) || value < 0) { previous = null; return; }
+    const x = HISTORY.x + Math.round((span + index) * (HISTORY.width - 1) / (HISTORY.points - 1));
+    const y = HISTORY.y + HISTORY.height - 2 - Math.round(Math.max(0, Math.min(100, value)) * (HISTORY.height - 4) / 100);
+    if (previous) drawPixelLine(previous.x, previous.y, x, y, P.mint);
+    previous = { x, y };
+  });
 }
 
 function drawPreview(state) {
@@ -208,8 +251,17 @@ function drawPreview(state) {
     const y = ROW.PING + Math.floor(index / columns(probes.length)) * PROBE_PITCH;
     lamp(index, probes.length, y, level(point.v, probeLevel(point, index >= icmp.length)));
   });
-  const footer = state.wifi !== 'connected' ? GRAY : state.bridge_valid && state.bridge_fresh ? GREEN : YELLOW;
-  rect(8, 236, 225, 2, P.leds[footer]);
+  const selected = devices.length ? Math.floor(uptime / 5000) % devices.length : -1;
+  if (selected >= 0) {
+    const size = devices.length <= 4 ? 19 : devices.length <= 7 ? 16 : 13;
+    const frameX = lampX(selected, devices.length) - 3;
+    const frameY = 74, frameW = size + 6, frameH = ROW.NET + Math.floor(size / 2) + 3 - frameY;
+    rect(frameX, frameY, frameW, 1, P.ink);
+    rect(frameX, frameY + frameH - 1, frameW, 1, P.ink);
+    rect(frameX, frameY, 1, frameH, P.ink);
+    rect(frameX + frameW - 1, frameY, 1, frameH, P.ink);
+  }
+  if (icmp.length + tcp.length <= 8) drawHistory(devices, selected, uptime + elapsed);
 }
 
 function ensureDevicePreferences(devices) {
@@ -233,7 +285,7 @@ function renderDeviceOrder() {
   }
   const devices = orderedDevices(items);
   ensureDevicePreferences(devices);
-  deviceOrder = devices.map(deviceKey).filter(Boolean);
+  if (!deviceOrder.length) deviceOrder = devices.map(deviceKey);
   empty.hidden = true;
   list.innerHTML = devices.map((device, index) => {
     const id = deviceKey(device);
@@ -241,7 +293,7 @@ function renderDeviceOrder() {
     const color = Math.max(0, Math.min(4, Number(pref.color) || 0));
     return `<li class="device-row" data-id="${escapeHtml(id)}">
       <span class="device-slot">${String(index + 1).padStart(2, '0')}</span>
-      <strong class="device-name">${escapeHtml(device.name || id || '未命名设备')}</strong>
+      <strong class="device-name">${escapeHtml(displayDeviceName(device, index))}</strong>
       <label class="device-edit">屏幕标记<input data-field="label" value="${escapeHtml(pref.label || '')}" maxlength="2" pattern="[A-Za-z0-9]{0,2}" title="输入两个以内的英文字母或数字" placeholder="${String(index + 1).padStart(2, '0')}"></label>
       <label class="device-edit">颜色<select data-field="color" class="device-color-${['white','yellow','green','blue','purple'][color]}">${TAG_NAMES.map((name, value) => `<option value="${value}" ${value === color ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
       <span class="device-move"><button type="button" class="quiet" data-move="up" aria-label="上移" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" class="quiet" data-move="down" aria-label="下移" ${index === devices.length - 1 ? 'disabled' : ''}>↓</button></span>

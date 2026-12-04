@@ -166,7 +166,7 @@ void Display::drawSplash(const char* line) {
     }
 }
 
-void Display::drawSetupMode(const char* ap, const char* ip, const char* password) {
+void Display::drawSetupMode(const char* ap, const char* ip) {
     clear();
     // Status bar: title "SMALLTV" + right meta "SETUP"
     statusBar("SMALLTV", "SETUP", Theme::CORAL);
@@ -186,11 +186,11 @@ void Display::drawSetupMode(const char* ap, const char* ip, const char* password
 
     Display::useFont("Silkscreen-12");
     tft.setTextColor(Theme::MUTED, Theme::BG);
-    tft.drawString("WIFI PASSWORD", SCREEN_W/2, 112);
+    tft.drawString("OPEN WIFI", SCREEN_W/2, 112);
 
     Display::useFont("DMMono-11");
     tft.setTextColor(Theme::AMBER, Theme::BG);
-    tft.drawString(password, SCREEN_W/2, 130);
+    tft.drawString("NO PASSWORD", SCREEN_W/2, 130);
 
     Display::useFont("Silkscreen-12");
     tft.setTextColor(Theme::MUTED, Theme::BG);
@@ -203,7 +203,7 @@ void Display::drawSetupMode(const char* ap, const char* ip, const char* password
 
     Display::useFont("DMMono-11");
     tft.setTextColor(Theme::MUTED, Theme::BG);
-    tft.drawString("web user: admin", SCREEN_W/2, 198);
+    tft.drawString("OPEN WEB / OTA", SCREEN_W/2, 198);
     tft.drawString("v" FW_VERSION, SCREEN_W/2, 216);
 }
 
