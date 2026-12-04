@@ -4,6 +4,7 @@
 #include "lamps.h"
 #include "local_clock.h"
 #include "theme.h"
+#include "character_asset.h"
 #include <LittleFS.h>
 #include <sys/time.h>
 
@@ -248,7 +249,33 @@ void paintHistory(const BeszelSnapshot& snapshot, int selected) {
     }
 }
 
+bool allDevicesSteadyGreen(const BeszelSnapshot& snapshot) {
+    if (!snapshot.deviceCount) return false;
+    for (uint8_t i = 0; i < snapshot.deviceCount; ++i) {
+        const auto& device = snapshot.devices[i];
+        if (device.status != Lamps::Green || device.load != Lamps::Green || device.ram != Lamps::Green
+            || device.cpu < 0 || device.cpu > 15 || device.netBPS <= 0 || device.netBPS > Lamps::NetBlinkAboveBPS) return false;
+    }
+    for (uint8_t i = 0; i < snapshot.icmpCount; ++i) if (snapshot.icmp[i].level != Lamps::Green) return false;
+    for (uint8_t i = 0; i < snapshot.tcpCount; ++i) if (snapshot.tcp[i].level != Lamps::Green) return false;
+    return true;
+}
+
+void paintCharacter() {
+    tft.fillRect(0, CLOCK_RULE_Y + 1, SCREEN_W, SCREEN_H - CLOCK_RULE_Y - 1, Theme::BG);
+    tft.pushImage((SCREEN_W - CHARACTER_W) / 2, 86, CHARACTER_W, CHARACTER_H, CHARACTER_RGB565);
+}
+
 void paintDeviceGroups(const Settings& settings, const BeszelSnapshot& snapshot, uint8_t beat, uint32_t nowMs) {
+    if (allDevicesSteadyGreen(snapshot)) {
+        paintCharacter();
+        s_lastSnapshotStamp = snapshot.fetchedAtMs;
+        s_lastDeviceCount = snapshot.deviceCount;
+        s_lastProbeCount = snapshot.icmpCount + snapshot.tcpCount;
+        s_lastPreferenceCount = settings.devicePreferenceCount;
+        memcpy(s_lastPreferences, settings.devicePreferences, sizeof(s_lastPreferences));
+        return;
+    }
     tft.fillRect(Lamps::BankLeft, CLOCK_RULE_Y + 1, Lamps::BankWidth,
                  PROBE_RULE_Y - CLOCK_RULE_Y - 1, Theme::BG);
     tft.fillRect(Lamps::BankLeft, PROBE_RULE_Y + 1, Lamps::BankWidth,
