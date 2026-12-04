@@ -13,7 +13,7 @@ def read(path):
 screen = read('ui/screen.cpp')
 assert 'tft.fillRect(TIME_X, TIME_Y, TIME_W, TIME_H, Theme::BG);' in screen
 assert 'Display::useFont("VT323-86")' in screen
-assert 'paintDeviceGroups(snapshot, beat);' in screen
+assert 'paintDeviceGroups(settings, snapshot, beat);' in screen
 tick = screen.split('void Screen::tick(', 1)[1]
 assert 'Display::clear()' not in tick and 'tft.fillScreen(' not in tick
 
