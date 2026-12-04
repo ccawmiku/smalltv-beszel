@@ -269,7 +269,7 @@ func TestSevenDeviceSummaryAndLegacyHostLimit(t *testing.T) {
 	}
 
 	wantStates := []int{stateUp, stateWarn, stateDown, stateUnknown, stateUp, stateUp, stateUp}
-	wantLoads := []int{0, 1, signalUnknown, signalUnknown, 2, 1, 0}
+	wantLoads := []int{0, 0, signalUnknown, signalUnknown, 2, 0, 0}
 	wantRAM := []int{0, 0, signalUnknown, signalUnknown, 1, 1, 0}
 	if len(snapshot.Devices.Items) != 7 {
 		t.Fatalf("device items = %d, want 7", len(snapshot.Devices.Items))
@@ -280,6 +280,19 @@ func TestSevenDeviceSummaryAndLegacyHostLimit(t *testing.T) {
 	for i, item := range snapshot.Devices.Items {
 		if item.State != wantStates[i] || item.Load != wantLoads[i] || item.RAM != wantRAM[i] {
 			t.Errorf("item[%d] = %+v, want s=%d l=%d r=%d", i, item, wantStates[i], wantLoads[i], wantRAM[i])
+		}
+	}
+}
+
+func TestLoadThresholdBoundaries(t *testing.T) {
+	for _, test := range []struct {
+		value int
+		want  int
+	}{
+		{79, 0}, {80, 1}, {89, 1}, {90, 2}, {-1, signalUnknown},
+	} {
+		if got := loadSignal(test.value); got != test.want {
+			t.Errorf("loadSignal(%d) = %d, want %d", test.value, got, test.want)
 		}
 	}
 }
