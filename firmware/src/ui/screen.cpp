@@ -265,11 +265,7 @@ void paintSelectedValue(const BeszelSnapshot& snapshot, int selected, int metric
         else snprintf(value, sizeof(value), "%s %d", label[metric], device.loadPct);
     } else if (metric == 2) {
         if (device.ramPct < 0) snprintf(value, sizeof(value), "%s --", label[metric]);
-        else {
-            const int used = (device.ramPct * device.ramTotalMb + 50) / 100;
-            snprintf(value, sizeof(value), "%s %d.%d/%dG", label[metric],
-                     used / 1000, (used % 1000) / 100, device.ramTotalMb / 1000);
-        }
+        else snprintf(value, sizeof(value), "%s %d%%", label[metric], device.ramPct);
     } else if (device.netBPS < 0) {
         snprintf(value, sizeof(value), "%s --", label[metric]);
     } else if (device.netBPS >= 1000000) {
