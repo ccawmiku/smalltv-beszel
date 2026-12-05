@@ -4,6 +4,7 @@
 #include "local_clock.h"
 #include "runtime.h"
 #include "display.h"
+#include "restart_log.h"
 #include <ESP8266HTTPUpdateServer.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266WiFi.h>
@@ -84,6 +85,11 @@ static void handleState() {
     doc["maxblk"] = ESP.getMaxFreeBlockSize();
     doc["reset_reason"] = static_cast<uint32_t>(ESP.getResetInfoPtr()->reason);
     doc["reset_info"] = ESP.getResetReason();
+    // 跨重启审计：启动次数、上轮存活时长、历史最短存活，用于定位周期性重启。
+    const RestartLog::Entry& boot = RestartLog::current();
+    doc["boot_count"] = boot.bootCount;
+    doc["last_uptime_s"] = boot.lastUptimeSec;
+    doc["min_uptime_s"] = boot.minUptimeSec == 0xFFFFFFFF ? 0 : boot.minUptimeSec;
     doc["bridge_http"] = mainLastBridgeHttp();
     doc["bridge_valid"] = snapshot->valid;
     doc["bridge_fresh"] = snapshot->fresh;

@@ -11,6 +11,7 @@
 #include "web.h"
 #include "beszel.h"
 #include "screen.h"
+#include "restart_log.h"
 
 static Settings g_settings;
 static BeszelSnapshot g_snapshot;
@@ -158,6 +159,8 @@ void setup() {
     Display::drawSplash("booting");
     delay(300);
 
+    RestartLog::begin();
+
     Storage::begin();
     g_settings = Storage::load();
     updateBrightness();
@@ -258,6 +261,8 @@ void loop() {
         updateBrightness();
         if (!g_apMode) Screen::tick(g_settings, g_snapshot, tickTime, mainWifiConnected());
     }
+
+    RestartLog::tick(millis() / 1000UL);
 
     delay(10);
 }
