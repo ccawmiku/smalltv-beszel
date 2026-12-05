@@ -195,6 +195,8 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
     while (received < (size_t)contentLength && millis() < deadline) {
         const int available = stream.available();
         if (available <= 0) {
+            // 让出 CPU 并喂看门狗，避免长时间阻塞触发 WDT 复位
+            yield();
             delay(1);
             continue;
         }

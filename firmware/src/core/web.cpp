@@ -78,6 +78,8 @@ static void handleState() {
     doc["uptime_s"] = mainUptimeSeconds();
     doc["heap"] = ESP.getFreeHeap();
     doc["maxblk"] = ESP.getMaxFreeBlockSize();
+    doc["reset_reason"] = static_cast<uint32_t>(ESP.getResetInfoPtr()->reason);
+    doc["reset_info"] = ESP.getResetReason();
     doc["bridge_http"] = mainLastBridgeHttp();
     doc["bridge_valid"] = snapshot->valid;
     doc["bridge_fresh"] = snapshot->fresh;
