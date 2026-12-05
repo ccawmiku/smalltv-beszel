@@ -57,6 +57,7 @@ type Host struct {
 	Status  string `json:"status"`
 	CPU     int    `json:"cpu"`
 	Mem     int    `json:"mem"`
+	MemMB   int    `json:"mem_mb"`
 	Disk    int    `json:"disk"`
 	Temp    int    `json:"temp"`
 	Updated int64  `json:"updated"`
@@ -82,6 +83,7 @@ type DeviceSignal struct {
 	NetBPS   int64  `json:"b"`
 	LoadPct  int    `json:"lp"`
 	RAMPct   int    `json:"rp"`
+	RAMMB    int    `json:"rm"`
 }
 
 type NetworkSummary struct {
@@ -438,6 +440,7 @@ func parseSystems(body []byte) ([]Host, error) {
 			Status:  truncateRunes(textValue(item.Status), maxHostStatusRune),
 			CPU:     metricValue(info, "cpu"),
 			Mem:     metricValue(info, "mp"),
+			MemMB:   metricValue(info, "m"),
 			Disk:    metricValue(info, "dp"),
 			Temp:    metricValue(info, "dt"),
 			Updated: timestampValue(item.Updated),
@@ -560,6 +563,7 @@ func summarizeDevices(hosts []Host) DevicesSummary {
 			NetBPS:  host.NetBPS,
 			LoadPct: loadValue(host),
 			RAMPct:  host.Mem,
+			RAMMB:   host.MemMB,
 		})
 	}
 	return summary

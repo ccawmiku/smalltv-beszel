@@ -239,20 +239,37 @@ void paintDeviceHighlight(const BeszelSnapshot& snapshot, int selected, int metr
     tft.drawRect(x - 2, y - 2, size + 4, size + 4, Theme::INK);
 }
 
+void eraseHighlight(const BeszelSnapshot& snapshot, int selected, int metric) {
+    if (selected < 0 || selected >= snapshot.deviceCount || metric < 0 || metric > 3) return;
+    const int centers[] = {Lamps::CpuY, Lamps::LoadY, Lamps::RamY, Lamps::NetY};
+    const int size = Lamps::size(snapshot.deviceCount);
+    const int x = Lamps::x(selected, snapshot.deviceCount);
+    const int y = Lamps::y(centers[metric], snapshot.deviceCount);
+    // 只擦除框线所在四条边，避免覆盖灯格本身
+    tft.fillRect(x - 2, y - 2, size + 4, 1, Theme::BG);
+    tft.fillRect(x - 2, y + size + 1, size + 4, 1, Theme::BG);
+    tft.fillRect(x - 2, y - 2, 1, size + 4, Theme::BG);
+    tft.fillRect(x + size + 1, y - 2, 1, size + 4, Theme::BG);
+}
+
 void paintSelectedValue(const BeszelSnapshot& snapshot, int selected, int metric) {
     if (selected < 0 || selected >= snapshot.deviceCount || metric < 0 || metric > 3) return;
     const BeszelDeviceSquare& device = snapshot.devices[selected];
-    char value[24];
+    char value[28];
     const char* label[] = {"CPU", "LOAD", "RAM", "NET"};
     if (metric == 0) {
         if (device.cpu < 0) snprintf(value, sizeof(value), "%s --", label[metric]);
         else snprintf(value, sizeof(value), "%s %d%%", label[metric], device.cpu);
     } else if (metric == 1) {
         if (device.loadPct < 0) snprintf(value, sizeof(value), "%s --", label[metric]);
-        else snprintf(value, sizeof(value), "%s %d%%", label[metric], device.loadPct);
+        else snprintf(value, sizeof(value), "%s %d", label[metric], device.loadPct);
     } else if (metric == 2) {
         if (device.ramPct < 0) snprintf(value, sizeof(value), "%s --", label[metric]);
-        else snprintf(value, sizeof(value), "%s %d%%", label[metric], device.ramPct);
+        else {
+            const int used = (device.ramPct * device.ramTotalMb + 50) / 100;
+            snprintf(value, sizeof(value), "%s %d.%d/%dG", label[metric],
+                     used / 1000, (used % 1000) / 100, device.ramTotalMb / 1000);
+        }
     } else if (device.netBPS < 0) {
         snprintf(value, sizeof(value), "%s --", label[metric]);
     } else if (device.netBPS >= 1000000) {
@@ -264,8 +281,8 @@ void paintSelectedValue(const BeszelSnapshot& snapshot, int selected, int metric
     } else {
         snprintf(value, sizeof(value), "NET %lldB/s", static_cast<long long>(device.netBPS));
     }
-    tft.fillRect(8, HISTORY_Y, 50, HISTORY_H, Theme::BG);
-    Display::useFont("DMMono-11");
+    tft.fillRect(6, HISTORY_Y, HISTORY_X - 8, HISTORY_H, Theme::BG);
+    Display::useFont("Silkscreen-12");
     tft.setTextDatum(ML_DATUM);
     tft.setTextColor(Theme::INK, Theme::BG);
     tft.drawString(value, 8, HISTORY_Y + HISTORY_H / 2);
@@ -309,7 +326,9 @@ bool allDevicesSteadyGreen(const BeszelSnapshot& snapshot) {
 
 void paintCharacter() {
     tft.fillRect(0, CLOCK_RULE_Y + 1, SCREEN_W, SCREEN_H - CLOCK_RULE_Y - 1, Theme::BG);
+    tft.setSwapBytes(true);
     tft.pushImage((SCREEN_W - CHARACTER_W) / 2, 78, CHARACTER_W, CHARACTER_H, CHARACTER_RGB565);
+    tft.setSwapBytes(false);
 }
 
 void paintDeviceGroups(const Settings& settings, const BeszelSnapshot& snapshot, uint8_t beat, uint32_t nowMs) {
@@ -410,14 +429,26 @@ void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
     const int highlight = selectedIndicatorIndex(snapshot, nowMs);
     const bool historySampleChanged = s_lastHistorySampleMs != previousHistorySample;
     const uint8_t beat = animationBeat(utc, valid, nowMs);
-    if (snapshot.fetchedAtMs != s_lastSnapshotStamp || snapshot.deviceCount != s_lastDeviceCount
-        || snapshot.icmpCount + snapshot.tcpCount != s_lastProbeCount || preferencesChanged
-        || highlight != s_lastHighlightIndex || historySampleChanged) {
+    const bool structuralChange = snapshot.fetchedAtMs != s_lastSnapshotStamp
+        || snapshot.deviceCount != s_lastDeviceCount
+        || snapshot.icmpCount + snapshot.tcpCount != s_lastProbeCount || preferencesChanged;
+    if (structuralChange) {
         paintDeviceGroups(settings, snapshot, beat, nowMs);
     } else if (!s_characterShown && !allDevicesSteadyGreen(snapshot)) {
         paintAnimated(snapshot, beat, false);
-        paintSelectedValue(snapshot, selectedDeviceIndex(snapshot, nowMs), selectedMetricIndex(snapshot, nowMs));
-        paintDeviceHighlight(snapshot, selectedDeviceIndex(snapshot, nowMs), selectedMetricIndex(snapshot, nowMs));
+        if (highlight != s_lastHighlightIndex) {
+            if (s_lastHighlightIndex >= 0) {
+                const int previousMetric = s_lastHighlightIndex / static_cast<int>(snapshot.deviceCount);
+                const int previousDevice = s_lastHighlightIndex % static_cast<int>(snapshot.deviceCount);
+                eraseHighlight(snapshot, previousDevice, previousMetric);
+            }
+            paintSelectedValue(snapshot, selectedDeviceIndex(snapshot, nowMs), selectedMetricIndex(snapshot, nowMs));
+            paintDeviceHighlight(snapshot, selectedDeviceIndex(snapshot, nowMs), selectedMetricIndex(snapshot, nowMs));
+            s_lastHighlightIndex = highlight;
+        }
+        if (historySampleChanged && snapshot.icmpCount + snapshot.tcpCount <= 8) {
+            paintHistory(snapshot, selectedDeviceIndex(snapshot, nowMs));
+        }
     }
 
     const bool fresh = snapshot.valid && snapshot.fresh && wifiConnected;

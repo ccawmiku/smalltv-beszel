@@ -106,6 +106,7 @@ static void handleState() {
         item["c"] = snapshot->devices[i].cpu;
         item["lp"] = snapshot->devices[i].loadPct;
         item["rp"] = snapshot->devices[i].ramPct;
+        item["rm"] = snapshot->devices[i].ramTotalMb;
         item["b"] = snapshot->devices[i].netBPS;
     }
 

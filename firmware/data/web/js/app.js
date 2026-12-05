@@ -284,14 +284,16 @@ function drawPreview(state) {
     rect(x - 2, y - 2, 1, size + 4, P.ink);
     rect(x + size + 1, y - 2, 1, size + 4, P.ink);
     const reading = metric === 0 ? `${device.c ?? '--'}%`
-      : metric === 1 ? `${device.lp ?? '--'}%`
-      : metric === 2 ? `${device.rp ?? '--'}%`
+      : metric === 1 ? `${device.lp ?? '--'}`
+      : metric === 2 ? (Number.isFinite(Number(device.rp)) && Number.isFinite(Number(device.rm)) && Number(device.rm) > 0
+          ? `${(Number(device.rp) * Number(device.rm) / 100).toFixed(1)}/${(Number(device.rm) / 1000).toFixed(1)}G`
+          : `${device.rp ?? '--'}%`)
       : Number(device.b) >= 1000000 ? `${(device.b / 1000000).toFixed(1)}MB/s`
       : Number(device.b) >= 1000 ? `${(device.b / 1000).toFixed(1)}KB/s` : `${device.b ?? '--'}B/s`;
     ctx.fillStyle = P.ink;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.font = '11px monospace';
+    ctx.font = '12px Silkscreen';
     ctx.fillText(`${['CPU','LOAD','RAM','NET'][metric]} ${reading}`, 8, HISTORY.y + HISTORY.height / 2);
   }
   if (icmp.length + tcp.length <= 8) drawHistory(devices, selectedSlot < 0 ? -1 : selectedSlot % devices.length, uptime + elapsed);

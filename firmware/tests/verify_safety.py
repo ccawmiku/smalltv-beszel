@@ -15,6 +15,12 @@ assert 'tft.fillRect(TIME_X, TIME_Y, TIME_W, TIME_H, Theme::BG);' in screen
 assert 'Display::useFont("VT323-86")' in screen
 assert 'paintDeviceGroups(settings, snapshot, beat, nowMs);' in screen
 assert 'HISTORY_POINTS = 288' in screen and 'HISTORY_SAMPLE_MS = 5UL * 60 * 1000' in screen
+# 整组重绘必须补画 CPU/NET 动态灯，否则这两行会空白
+assert 'paintAnimated(snapshot, beat, true);' in screen
+# RGB565 PROGMEM 图像必须开启字节交换，否则实机颜色错乱
+assert 'tft.setSwapBytes(true);' in screen
+# 高亮移动只能局部擦框，不得整块重绘
+assert 'eraseHighlight(' in screen
 tick = screen.split('void Screen::tick(', 1)[1]
 assert 'Display::clear()' not in tick and 'tft.fillScreen(' not in tick
 
@@ -24,6 +30,8 @@ assert 'if (f < 0) f = 0;' not in beszel
 assert 'contentLength > MAX_BRIDGE_BYTES' in beszel
 assert 'MAX_BRIDGE_BYTES = 8192' in beszel
 assert 'bridge size rejected' in beszel
+# RAM 读数需要总量，缺失时退回百分比
+assert 'ramTotalMb' in beszel
 
 web = read('core/web.cpp')
 assert 'server.authenticate(' not in web

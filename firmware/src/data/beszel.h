@@ -14,6 +14,7 @@ struct BeszelDeviceSquare {
     int16_t cpu = -1;
     int16_t loadPct = -1;
     int16_t ramPct = -1;
+    int16_t ramTotalMb = -1;
     int64_t netBPS = -1;
 };
 
