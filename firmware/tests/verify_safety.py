@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static safety checks that guard the security/redraw regressions."""
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 FIRMWARE = ROOT / 'src'
@@ -11,10 +12,17 @@ def read(path):
 
 
 screen = read('ui/screen.cpp')
-assert 'tft.fillRect(TIME_X, TIME_Y, TIME_W, TIME_H, Theme::BG);' in screen
-assert 'Display::useFont("VT323-86")' in screen
-assert 'paintDeviceGroups(settings, snapshot, beat, nowMs);' in screen
-assert 'HISTORY_POINTS = 288' in screen and 'HISTORY_SAMPLE_MS = 5UL * 60 * 1000' in screen
+assert 'before ^ after' in screen
+assert 'paintDeviceGroups(settings, snapshot, beat, highlight, showCharacter);' in screen
+assert 'showCharacter != s_characterShown' in screen
+assert 'paintHistory' not in screen and 'sampleHistory' not in screen
+assert '1000UL * settings.rotateSec' in screen
+assert 'Theme::STATUS_COLORS[s_statusColors[' in screen
+palette = read('core/theme.h').split('STATUS_COLORS[] =', 1)[1].split(';', 1)[0]
+preview = (ROOT / 'data/web/js/app.js').read_text(encoding='utf-8')
+preview_palette = preview.split('const STATUS_PALETTE =', 1)[1].split(';', 1)[0]
+colors = re.findall(r'0x[0-9A-Fa-f]{4}', palette)
+assert len(colors) == 10 and colors == re.findall(r'0x[0-9A-Fa-f]{4}', preview_palette)
 # 整组重绘必须补画 CPU/NET 动态灯，否则这两行会空白
 assert 'paintAnimated(snapshot, beat, true);' in screen
 # RGB565 PROGMEM 图像必须开启字节交换，否则实机颜色错乱

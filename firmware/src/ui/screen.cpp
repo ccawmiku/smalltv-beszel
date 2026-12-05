@@ -5,14 +5,10 @@
 #include "local_clock.h"
 #include "theme.h"
 #include "character_asset.h"
-#include <LittleFS.h>
+#include "clock_glyphs.h"
 #include <sys/time.h>
 
 namespace {
-constexpr int TIME_X = 0;
-constexpr int TIME_Y = 2;
-constexpr int TIME_W = 240;
-constexpr int TIME_H = 67;
 constexpr int HOURS_X = 4;
 constexpr int MINUTES_X = 88;
 constexpr int SECONDS_X = 164;
@@ -24,20 +20,15 @@ constexpr int EDGE_X = 8;
 constexpr int EDGE_W = 225;
 constexpr int CLOCK_RULE_Y = 72;
 constexpr int PROBE_RULE_Y = 178;
-constexpr int HISTORY_X = 120;
-constexpr int HISTORY_Y = 210;
-constexpr int HISTORY_W = 110;
-constexpr int HISTORY_H = 22;
-constexpr uint32_t HISTORY_SAMPLE_MS = 5UL * 60 * 1000;
-constexpr int HISTORY_POINTS = 288;
-
-// Beszel green, yellow, red and muted LEDs, converted to RGB565.
-constexpr uint16_t LED_COLORS[] = {0x262B, 0xED81, 0xEA28, 0x6B8F, 0x0923};
+constexpr int VALUE_Y = 210;
+constexpr int VALUE_H = 22;
+constexpr int HIDDEN_DIGIT = -2;
+uint8_t s_statusColors[] = {0, 1, 2, 3, 4};
+char s_lastValue[28]{};
 
 tm s_lastClock{};
 bool s_lastTimeValid = false;
 bool s_colonLit = false;
-uint32_t s_lastSnapshotStamp = 0;
 uint8_t s_lastDeviceCount = 0;
 uint8_t s_lastProbeCount = 0;
 DevicePreference s_lastPreferences[10]{};
@@ -46,12 +37,7 @@ uint8_t s_cpuPainted[BESZEL_MAX_DEVICES];
 uint8_t s_netPainted[BESZEL_MAX_DEVICES];
 uint8_t s_loadPainted[BESZEL_MAX_DEVICES];
 uint8_t s_ramPainted[BESZEL_MAX_DEVICES];
-uint8_t s_probePainted[BESZEL_MAX_NETWORK_ITEMS];
-uint8_t s_history[BESZEL_MAX_DEVICES][HISTORY_POINTS];
-uint16_t s_historySamples = 0;
-uint16_t s_historyCursor = 0;
-uint32_t s_lastHistorySampleMs = 0;
-bool s_historyInitialized = false;
+uint8_t s_probePainted[2 * BESZEL_MAX_NETWORK_ITEMS];
 bool s_characterShown = false;
 int8_t s_lastHighlightIndex = -1;
 bool s_lastFresh = false;
@@ -70,24 +56,50 @@ const uint8_t PIXEL_DIGITS[10][7] = {
     {0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110}
 };
 
-void paintNumber(int value, int x, int y, int scale, uint16_t color) {
-    const int digits[] = {value < 0 ? -1 : value / 10, value < 0 ? -1 : value % 10};
-    for (int digit : digits) {
-        for (int row = 0; row < 7; ++row) {
-            const uint8_t bits = digit < 0 ? (row == 3 ? 0b11111 : 0) : PIXEL_DIGITS[digit][row];
-            for (int col = 0; col < 5; ++col) {
-                if (bits & (1 << (4 - col))) {
-                    tft.fillRect(x + col * scale, y + row * scale, scale, scale, color);
-                }
-            }
-        }
-        x += 6 * scale;
+// Draw horizontal runs of changed pixels, never blank a clock rectangle first.
+void paintRowDiff(uint32_t before, uint32_t after, int x, int y, int scale,
+                  uint16_t color, bool colorChanged = false) {
+    uint32_t dirty = colorChanged ? before | after : before ^ after;
+    while (dirty) {
+        const int start = __builtin_ctz(dirty);
+        const bool on = (after >> start) & 1U;
+        int end = start;
+        do {
+            dirty &= ~(1UL << end++);
+        } while (end < 32 && ((dirty >> end) & 1U) && ((after >> end) & 1U) == on);
+        tft.fillRect(x + start * scale, y, (end - start) * scale, scale, on ? color : Theme::BG);
     }
 }
 
-void paintSeconds(int second) {
-    tft.fillRect(SECONDS_X, SECONDS_Y, 24, 16, Theme::BG);
-    paintNumber(second, SECONDS_X, SECONDS_Y, 2, Theme::LILAC);
+uint32_t clockRow(int digit, int row, bool large) {
+    if (digit == HIDDEN_DIGIT) return 0;
+    if (large) return pgm_read_dword(&CLOCK_GLYPHS[digit < 0 ? 10 : digit][row]);
+    if (digit < 0) return row == 3 ? 31 : 0;
+    return PIXEL_DIGITS[digit][row];  // reverse the five bits below for the pixel font
+}
+
+void paintNumberDiff(int before, int after, int x, int y, int scale, uint16_t color,
+                     bool large = false, bool colorChanged = false) {
+    for (int divisor : {10, 1}) {
+        const int oldDigit = before < 0 ? before : before / divisor % 10;
+        const int newDigit = after < 0 ? after : after / divisor % 10;
+        if (oldDigit != newDigit || colorChanged) {
+            for (int row = 0; row < (large ? CLOCK_GLYPH_H : 7); ++row) {
+                uint32_t oldMask = clockRow(oldDigit, row, large);
+                uint32_t newMask = clockRow(newDigit, row, large);
+                if (!large) {
+                    auto reverse5 = [](uint32_t mask) {
+                        return ((mask & 1) << 4) | ((mask & 2) << 2) | (mask & 4)
+                            | ((mask & 8) >> 2) | ((mask & 16) >> 4);
+                    };
+                    oldMask = reverse5(oldMask);
+                    newMask = reverse5(newMask);
+                }
+                paintRowDiff(oldMask, newMask, x, y + row * scale, scale, color, colorChanged);
+            }
+        }
+        x += large ? CLOCK_ADVANCE : 6 * scale;
+    }
 }
 
 void paintColon(bool lit) {
@@ -97,35 +109,26 @@ void paintColon(bool lit) {
     s_colonLit = lit;
 }
 
-void paintClock(bool valid, const tm& local) {
-    tft.fillRect(TIME_X, TIME_Y, TIME_W, TIME_H, Theme::BG);
-    const uint16_t hourColor = valid ? Theme::INK : Theme::INK_DIM;
-    const uint16_t minuteColor = valid ? Theme::AMBER : Theme::INK_DIM;
-    if (LittleFS.exists("/fonts/VT323-86.vlw")) {
-        Display::useFont("VT323-86");
-        tft.setTextDatum(TL_DATUM);
-        char hours[] = "--", minutes[] = "--";
-        if (valid) {
-            snprintf(hours, sizeof(hours), "%02u", static_cast<unsigned>(local.tm_hour) % 24);
-            snprintf(minutes, sizeof(minutes), "%02u", static_cast<unsigned>(local.tm_min) % 60);
-        }
-        tft.setTextColor(hourColor, Theme::BG);
-        tft.drawString(hours, HOURS_X, CLOCK_TEXT_Y);
-        tft.setTextColor(minuteColor, Theme::BG);
-        tft.drawString(minutes, MINUTES_X, CLOCK_TEXT_Y);
-    } else {
-        // Keeps the display readable during firmware-first upgrades.
-        paintNumber(valid ? local.tm_hour : -1, HOURS_X + 4, 14, 6, hourColor);
-        paintNumber(valid ? local.tm_min : -1, MINUTES_X + 4, 14, 6, minuteColor);
-    }
-
-    if (valid) {
-        paintNumber(local.tm_mon + 1, DATE_X, 2, 3, Theme::INK);
-        tft.drawFastHLine(DATE_X, 27, 33, Theme::LINE);
-        paintNumber(local.tm_mday, DATE_X, 32, 3, Theme::INK_DIM);
-    }
-    paintSeconds(valid ? local.tm_sec : -1);
-    paintColon(valid && local.tm_sec % 2 == 0);
+void paintClock(bool valid, const tm& local, bool first = false) {
+    const tm& old = s_lastClock;
+    const bool oldValid = !first && s_lastTimeValid;
+    const int oldPlaceholder = first ? HIDDEN_DIGIT : -1;
+    const bool recolor = oldValid != valid;
+    paintNumberDiff(oldValid ? old.tm_hour : oldPlaceholder, valid ? local.tm_hour : -1,
+                    HOURS_X, CLOCK_TEXT_Y, 1, valid ? Theme::INK : Theme::INK_DIM, true, recolor);
+    paintNumberDiff(oldValid ? old.tm_min : oldPlaceholder, valid ? local.tm_min : -1,
+                    MINUTES_X, CLOCK_TEXT_Y, 1, valid ? Theme::AMBER : Theme::INK_DIM, true, recolor);
+    paintNumberDiff(oldValid ? old.tm_sec : oldPlaceholder, valid ? local.tm_sec : -1,
+                    SECONDS_X, SECONDS_Y, 2, Theme::LILAC);
+    paintNumberDiff(oldValid ? old.tm_mon + 1 : HIDDEN_DIGIT, valid ? local.tm_mon + 1 : HIDDEN_DIGIT,
+                    DATE_X, 2, 3, Theme::INK);
+    paintNumberDiff(oldValid ? old.tm_mday : HIDDEN_DIGIT, valid ? local.tm_mday : HIDDEN_DIGIT,
+                    DATE_X, 32, 3, Theme::INK_DIM);
+    if (recolor) tft.drawFastHLine(DATE_X, 27, 33, valid ? Theme::LINE : Theme::BG);
+    const bool colonLit = valid && local.tm_sec % 2 == 0;
+    if (first || colonLit != s_colonLit) paintColon(colonLit);
+    s_lastClock = local;
+    s_lastTimeValid = valid;
 }
 
 void paintLabel(const char* text, int y, uint16_t color) {
@@ -151,7 +154,7 @@ void paintLamp(int index, int count, int center, uint8_t level) {
     const int x = Lamps::x(index, count);
     const int y = Lamps::y(center, count);
     const int size = Lamps::size(count);
-    tft.fillRect(x, y, size, size, LED_COLORS[level]);
+    tft.fillRect(x, y, size, size, Theme::STATUS_COLORS[s_statusColors[level <= Lamps::Dim ? level : Lamps::Gray]]);
 }
 
 uint8_t animationBeat(const timeval& utc, bool timeValid, uint32_t nowMs) {
@@ -176,17 +179,17 @@ void paintAnimated(const BeszelSnapshot& snapshot, uint8_t beat, bool force) {
 }
 
 // 只重画数值变化的 LOAD/RAM/PING 灯，避免整块清屏闪烁。
-void paintChangedLamps(const BeszelSnapshot& snapshot) {
+void paintChangedLamps(const BeszelSnapshot& snapshot, bool force) {
     for (int i = 0; i < snapshot.deviceCount; ++i) {
         const BeszelDeviceSquare& device = snapshot.devices[i];
         const bool online = device.status == Lamps::Green;
         const uint8_t load = online ? device.load : static_cast<uint8_t>(Lamps::Gray);
-        if (load != s_loadPainted[i]) {
+        if (force || load != s_loadPainted[i]) {
             paintLamp(i, snapshot.deviceCount, Lamps::LoadY, load);
             s_loadPainted[i] = load;
         }
         const uint8_t ram = online ? device.ram : static_cast<uint8_t>(Lamps::Gray);
-        if (ram != s_ramPainted[i]) {
+        if (force || ram != s_ramPainted[i]) {
             paintLamp(i, snapshot.deviceCount, Lamps::RamY, ram);
             s_ramPainted[i] = ram;
         }
@@ -195,7 +198,7 @@ void paintChangedLamps(const BeszelSnapshot& snapshot) {
     for (int i = 0; i < probeCount; ++i) {
         const BeszelNetworkPoint& probe = i < snapshot.icmpCount
             ? snapshot.icmp[i] : snapshot.tcp[i - snapshot.icmpCount];
-        if (i < BESZEL_MAX_NETWORK_ITEMS && probe.level != s_probePainted[i]) {
+        if (force || probe.level != s_probePainted[i]) {
             paintLamp(i, probeCount, Lamps::probeY(i, probeCount), probe.level);
             s_probePainted[i] = probe.level;
         }
@@ -229,35 +232,9 @@ void paintDeviceTags(const Settings& settings, const BeszelSnapshot& snapshot) {
     tft.setTextDatum(TL_DATUM);
 }
 
-void sampleHistory(const BeszelSnapshot& snapshot, uint32_t nowMs) {
-    if (!s_historyInitialized) {
-        memset(s_history, 0xFF, sizeof(s_history));
-        s_historyInitialized = true;
-        s_lastHistorySampleMs = nowMs - HISTORY_SAMPLE_MS;
-    }
-    if (static_cast<uint32_t>(nowMs - s_lastHistorySampleMs) < HISTORY_SAMPLE_MS) return;
-    s_lastHistorySampleMs = nowMs;
-    for (uint8_t i = 0; i < BESZEL_MAX_DEVICES; ++i) {
-        s_history[i][s_historyCursor] = i < snapshot.deviceCount && snapshot.devices[i].cpu >= 0
-            ? static_cast<uint8_t>(constrain(snapshot.devices[i].cpu, 0, 100)) : 0xFF;
-    }
-    s_historyCursor = (s_historyCursor + 1) % HISTORY_POINTS;
-    if (s_historySamples < HISTORY_POINTS) ++s_historySamples;
-}
-
-int selectedIndicatorIndex(const BeszelSnapshot& snapshot, uint32_t nowMs) {
+int selectedIndicatorIndex(const Settings& settings, const BeszelSnapshot& snapshot, uint32_t nowMs) {
     const int count = static_cast<int>(snapshot.deviceCount) * 4;
-    return count ? static_cast<int>((nowMs / 5000UL) % count) : -1;
-}
-
-int selectedDeviceIndex(const BeszelSnapshot& snapshot, uint32_t nowMs) {
-    const int indicator = selectedIndicatorIndex(snapshot, nowMs);
-    return indicator < 0 ? -1 : indicator % snapshot.deviceCount;
-}
-
-int selectedMetricIndex(const BeszelSnapshot& snapshot, uint32_t nowMs) {
-    const int indicator = selectedIndicatorIndex(snapshot, nowMs);
-    return indicator < 0 ? -1 : indicator / snapshot.deviceCount;
+    return count ? static_cast<int>((nowMs / (1000UL * settings.rotateSec)) % count) : -1;
 }
 
 void paintDeviceHighlight(const BeszelSnapshot& snapshot, int selected, int metric) {
@@ -283,7 +260,11 @@ void eraseHighlight(const BeszelSnapshot& snapshot, int selected, int metric) {
 }
 
 void paintSelectedValue(const BeszelSnapshot& snapshot, int selected, int metric) {
-    if (selected < 0 || selected >= snapshot.deviceCount || metric < 0 || metric > 3) return;
+    if (selected < 0 || selected >= snapshot.deviceCount || metric < 0 || metric > 3) {
+        if (s_lastValue[0]) tft.fillRect(6, VALUE_Y, SCREEN_W - 6, VALUE_H, Theme::BG);
+        s_lastValue[0] = 0;
+        return;
+    }
     const BeszelDeviceSquare& device = snapshot.devices[selected];
     char value[28];
     const char* label[] = {"CPU", "LOAD", "RAM", "NET"};
@@ -307,35 +288,13 @@ void paintSelectedValue(const BeszelSnapshot& snapshot, int selected, int metric
     } else {
         snprintf(value, sizeof(value), "NET %lldB/s", static_cast<long long>(device.netBPS));
     }
-    tft.fillRect(6, HISTORY_Y, HISTORY_X - 8, HISTORY_H, Theme::BG);
+    if (strcmp(s_lastValue, value) == 0) return;
+    strlcpy(s_lastValue, value, sizeof(s_lastValue));
+    tft.fillRect(6, VALUE_Y, SCREEN_W - 6, VALUE_H, Theme::BG);
     Display::useFont("Silkscreen-12");
     tft.setTextDatum(ML_DATUM);
     tft.setTextColor(Theme::INK, Theme::BG);
-    tft.drawString(value, 8, HISTORY_Y + HISTORY_H / 2);
-}
-
-void paintHistory(const BeszelSnapshot& snapshot, int selected) {
-    tft.fillRect(HISTORY_X, HISTORY_Y, HISTORY_W, HISTORY_H, Theme::BG);
-    if (selected < 0 || selected >= snapshot.deviceCount || !s_historySamples) return;
-    const uint16_t count = s_historySamples;
-    const uint16_t start = (s_historyCursor + HISTORY_POINTS - count) % HISTORY_POINTS;
-    bool hasPrevious = false;
-    int previousX = 0, previousY = 0;
-    for (uint16_t i = 0; i < count; ++i) {
-        const uint8_t value = s_history[selected][(start + i) % HISTORY_POINTS];
-        if (value == 0xFF) {
-            hasPrevious = false;
-            continue;
-        }
-        const int x = HISTORY_X + (count <= 1 ? HISTORY_W - 1
-            : static_cast<int>(i) * (HISTORY_W - 1) / (HISTORY_POINTS - 1));
-        const int y = HISTORY_Y + HISTORY_H - 2
-            - static_cast<int>(value) * (HISTORY_H - 4) / 100;
-        if (hasPrevious) tft.drawLine(previousX, previousY, x, y, Theme::MINT);
-        previousX = x;
-        previousY = y;
-        hasPrevious = true;
-    }
+    tft.drawString(value, 8, VALUE_Y + VALUE_H / 2);
 }
 
 bool allDevicesSteadyGreen(const BeszelSnapshot& snapshot) {
@@ -350,75 +309,62 @@ bool allDevicesSteadyGreen(const BeszelSnapshot& snapshot) {
     return true;
 }
 
+void clearBelowClock() {
+    for (int y = CLOCK_RULE_Y + 1; y < SCREEN_H; y += 40) {
+        tft.fillRect(0, y, SCREEN_W, min(40, SCREEN_H - y), Theme::BG);
+        yield();
+    }
+}
+
 void paintCharacter() {
-    tft.fillRect(0, CLOCK_RULE_Y + 1, SCREEN_W, SCREEN_H - CLOCK_RULE_Y - 1, Theme::BG);
+    clearBelowClock();
+    // The image is in flash; yield between independent SPI transfers.
+    constexpr int CHUNK_ROWS = 8;
+    const int x = (SCREEN_W - CHARACTER_W) / 2;
     tft.setSwapBytes(true);
-    tft.pushImage((SCREEN_W - CHARACTER_W) / 2, 78, CHARACTER_W, CHARACTER_H, CHARACTER_RGB565);
+    for (int row = 0; row < CHARACTER_H; row += CHUNK_ROWS) {
+        const int rows = min(CHUNK_ROWS, CHARACTER_H - row);
+        tft.pushImage(x, 78 + row, CHARACTER_W, rows, CHARACTER_RGB565 + row * CHARACTER_W);
+        yield();
+    }
     tft.setSwapBytes(false);
 }
 
-void paintDeviceGroups(const Settings& settings, const BeszelSnapshot& snapshot, uint8_t beat, uint32_t nowMs) {
-    if (allDevicesSteadyGreen(snapshot)) {
-        paintCharacter();
+void paintDeviceGroups(const Settings& settings, const BeszelSnapshot& snapshot, uint8_t beat,
+                       int highlight, bool showCharacter) {
+    s_lastDeviceCount = snapshot.deviceCount;
+    s_lastProbeCount = snapshot.icmpCount + snapshot.tcpCount;
+    s_lastPreferenceCount = settings.devicePreferenceCount;
+    memcpy(s_lastPreferences, settings.devicePreferences, sizeof(s_lastPreferences));
+    s_lastHighlightIndex = -1;
+    s_lastValue[0] = 0;
+    if (showCharacter) {
+        if (!s_characterShown) paintCharacter();
         s_characterShown = true;
-        s_lastHighlightIndex = selectedIndicatorIndex(snapshot, nowMs);
-        s_lastSnapshotStamp = snapshot.fetchedAtMs;
-        s_lastDeviceCount = snapshot.deviceCount;
-        s_lastProbeCount = snapshot.icmpCount + snapshot.tcpCount;
-        s_lastPreferenceCount = settings.devicePreferenceCount;
-        memcpy(s_lastPreferences, settings.devicePreferences, sizeof(s_lastPreferences));
         return;
     }
     if (s_characterShown) {
-        tft.fillRect(0, CLOCK_RULE_Y + 1, SCREEN_W, SCREEN_H - CLOCK_RULE_Y - 1, Theme::BG);
+        clearBelowClock();
         paintLabelsAndRules();
         s_characterShown = false;
     } else {
-        tft.fillRect(Lamps::BankLeft, CLOCK_RULE_Y + 1, Lamps::BankWidth,
+        // Include both outside edges of the white outline when the grid moves.
+        tft.fillRect(Lamps::BankLeft - 2, CLOCK_RULE_Y + 1, Lamps::BankWidth + 4,
                      PROBE_RULE_Y - CLOCK_RULE_Y - 1, Theme::BG);
         tft.fillRect(Lamps::BankLeft, PROBE_RULE_Y + 1, Lamps::BankWidth,
                      Lamps::FooterY - PROBE_RULE_Y - 1, Theme::BG);
+        tft.fillRect(6, VALUE_Y, SCREEN_W - 6, VALUE_H, Theme::BG);
     }
-    tft.fillRect(HISTORY_X, HISTORY_Y, SCREEN_W - HISTORY_X, HISTORY_H, Theme::BG);
-
     paintDeviceTags(settings, snapshot);
-    for (int i = 0; i < snapshot.deviceCount; ++i) {
-        const BeszelDeviceSquare& device = snapshot.devices[i];
-        const bool online = device.status == Lamps::Green;
-        paintLamp(i, snapshot.deviceCount, Lamps::LoadY, online ? device.load : static_cast<uint8_t>(Lamps::Gray));
-        paintLamp(i, snapshot.deviceCount, Lamps::RamY, online ? device.ram : static_cast<uint8_t>(Lamps::Gray));
-    }
-
-    const int probeCount = snapshot.icmpCount + snapshot.tcpCount;
-    for (int i = 0; i < probeCount; ++i) {
-        const BeszelNetworkPoint& probe = i < snapshot.icmpCount
-            ? snapshot.icmp[i] : snapshot.tcp[i - snapshot.icmpCount];
-        paintLamp(i, probeCount, Lamps::probeY(i, probeCount), probe.level);
-    }
-
     paintAnimated(snapshot, beat, true);
-    // 整块重绘后同步缓存，避免下一帧误判为"已画过"
-    for (int i = 0; i < snapshot.deviceCount; ++i) {
-        const BeszelDeviceSquare& device = snapshot.devices[i];
-        const bool online = device.status == Lamps::Green;
-        s_loadPainted[i] = online ? device.load : static_cast<uint8_t>(Lamps::Gray);
-        s_ramPainted[i] = online ? device.ram : static_cast<uint8_t>(Lamps::Gray);
+    paintChangedLamps(snapshot, true);
+    if (highlight >= 0) {
+        const int selected = highlight % snapshot.deviceCount;
+        const int metric = highlight / snapshot.deviceCount;
+        paintSelectedValue(snapshot, selected, metric);
+        paintDeviceHighlight(snapshot, selected, metric);
     }
-    for (int i = 0; i < probeCount && i < BESZEL_MAX_NETWORK_ITEMS; ++i) {
-        s_probePainted[i] = i < snapshot.icmpCount ? snapshot.icmp[i].level
-            : snapshot.tcp[i - snapshot.icmpCount].level;
-    }
-    const int metric = selectedMetricIndex(snapshot, nowMs);
-    const int selected = selectedDeviceIndex(snapshot, nowMs);
-    if (probeCount <= 8) paintHistory(snapshot, selected);
-    paintSelectedValue(snapshot, selected, metric);
-    paintDeviceHighlight(snapshot, selected, metric);
-    s_lastHighlightIndex = selectedIndicatorIndex(snapshot, nowMs);
-    s_lastSnapshotStamp = snapshot.fetchedAtMs;
-    s_lastDeviceCount = snapshot.deviceCount;
-    s_lastProbeCount = probeCount;
-    s_lastPreferenceCount = settings.devicePreferenceCount;
-    memcpy(s_lastPreferences, settings.devicePreferences, sizeof(s_lastPreferences));
+    s_lastHighlightIndex = highlight;
 }
 
 void paintFooter(bool fresh, bool wifiConnected) {
@@ -430,20 +376,16 @@ void paintFooter(bool fresh, bool wifiConnected) {
 void Screen::draw(const Settings& settings, const BeszelSnapshot& snapshot,
                   uint32_t nowMs, bool wifiConnected) {
     Display::clear();
-    // 整屏重绘：让缓存失效，保证 paintChangedLamps 首帧会补画所有灯
-    memset(s_cpuPainted, 0xFF, sizeof(s_cpuPainted));
-    memset(s_netPainted, 0xFF, sizeof(s_netPainted));
-    memset(s_loadPainted, 0xFF, sizeof(s_loadPainted));
-    memset(s_ramPainted, 0xFF, sizeof(s_ramPainted));
-    memset(s_probePainted, 0xFF, sizeof(s_probePainted));
+    s_characterShown = false;
+    memcpy(s_statusColors, settings.statusColors, sizeof(s_statusColors));
     paintLabelsAndRules();
     timeval utc{};
+    tm local{};
     gettimeofday(&utc, nullptr);
-    s_lastClock = {};
-    s_lastTimeValid = LocalClock::read(utc.tv_sec, settings.tzMinutes, s_lastClock);
-    paintClock(s_lastTimeValid, s_lastClock);
-    sampleHistory(snapshot, nowMs);
-    paintDeviceGroups(settings, snapshot, animationBeat(utc, s_lastTimeValid, nowMs), nowMs);
+    const bool valid = LocalClock::read(utc.tv_sec, settings.tzMinutes, local);
+    paintClock(valid, local, true);
+    paintDeviceGroups(settings, snapshot, animationBeat(utc, valid, nowMs),
+                      selectedIndicatorIndex(settings, snapshot, nowMs), allDevicesSteadyGreen(snapshot));
     paintFooter(snapshot.valid && snapshot.fresh && wifiConnected, wifiConnected);
 }
 
@@ -454,48 +396,37 @@ void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
     gettimeofday(&utc, nullptr);
     const bool valid = LocalClock::read(utc.tv_sec, settings.tzMinutes, local);
     if (valid != s_lastTimeValid || local.tm_hour != s_lastClock.tm_hour
-        || local.tm_min != s_lastClock.tm_min || local.tm_mon != s_lastClock.tm_mon
-        || local.tm_mday != s_lastClock.tm_mday) {
+        || local.tm_min != s_lastClock.tm_min || local.tm_sec != s_lastClock.tm_sec
+        || local.tm_mon != s_lastClock.tm_mon || local.tm_mday != s_lastClock.tm_mday) {
         paintClock(valid, local);
-        s_lastTimeValid = valid;
-        s_lastClock = local;
-    } else {
-        if (valid && local.tm_sec != s_lastClock.tm_sec) paintSeconds(local.tm_sec);
-        if (const bool colonLit = valid && local.tm_sec % 2 == 0; colonLit != s_colonLit) paintColon(colonLit);
-        s_lastClock.tm_sec = local.tm_sec;
     }
 
     const bool preferencesChanged = settings.devicePreferenceCount != s_lastPreferenceCount
         || memcmp(settings.devicePreferences, s_lastPreferences, sizeof(s_lastPreferences)) != 0;
-    const uint32_t previousHistorySample = s_lastHistorySampleMs;
-    sampleHistory(snapshot, nowMs);
-    const int highlight = selectedIndicatorIndex(snapshot, nowMs);
-    const bool historySampleChanged = s_lastHistorySampleMs != previousHistorySample;
+    const bool colorsChanged = memcmp(s_statusColors, settings.statusColors, sizeof(s_statusColors)) != 0;
+    if (colorsChanged) memcpy(s_statusColors, settings.statusColors, sizeof(s_statusColors));
+    const int highlight = selectedIndicatorIndex(settings, snapshot, nowMs);
     const uint8_t beat = animationBeat(utc, valid, nowMs);
-    // 只有布局真正变化（设备数/探测数/偏好）才整块重绘；
-    // 普通数据刷新只更新变化的灯，避免整块清屏造成闪屏。
+    const bool showCharacter = allDevicesSteadyGreen(snapshot);
     const bool structuralChange = snapshot.deviceCount != s_lastDeviceCount
         || snapshot.icmpCount + snapshot.tcpCount != s_lastProbeCount || preferencesChanged;
-    if (structuralChange) {
-        paintDeviceGroups(settings, snapshot, beat, nowMs);
-    } else if (!s_characterShown && !allDevicesSteadyGreen(snapshot)) {
-        paintAnimated(snapshot, beat, false);
-        paintChangedLamps(snapshot);
-        if (highlight != s_lastHighlightIndex) {
-            if (s_lastHighlightIndex >= 0) {
-                const int previousMetric = s_lastHighlightIndex / static_cast<int>(snapshot.deviceCount);
-                const int previousDevice = s_lastHighlightIndex % static_cast<int>(snapshot.deviceCount);
-                eraseHighlight(snapshot, previousDevice, previousMetric);
-            }
-            paintSelectedValue(snapshot, selectedDeviceIndex(snapshot, nowMs), selectedMetricIndex(snapshot, nowMs));
-            paintDeviceHighlight(snapshot, selectedDeviceIndex(snapshot, nowMs), selectedMetricIndex(snapshot, nowMs));
-            s_lastHighlightIndex = highlight;
+    if (structuralChange || showCharacter != s_characterShown) {
+        paintDeviceGroups(settings, snapshot, beat, highlight, showCharacter);
+    } else if (!showCharacter) {
+        paintAnimated(snapshot, beat, colorsChanged);
+        paintChangedLamps(snapshot, colorsChanged);
+        if (highlight != s_lastHighlightIndex && s_lastHighlightIndex >= 0) {
+            eraseHighlight(snapshot, s_lastHighlightIndex % snapshot.deviceCount,
+                           s_lastHighlightIndex / snapshot.deviceCount);
         }
-        if (historySampleChanged && snapshot.icmpCount + snapshot.tcpCount <= 8) {
-            paintHistory(snapshot, selectedDeviceIndex(snapshot, nowMs));
+        if (highlight >= 0) {
+            const int selected = highlight % snapshot.deviceCount;
+            const int metric = highlight / snapshot.deviceCount;
+            paintSelectedValue(snapshot, selected, metric);
+            if (highlight != s_lastHighlightIndex) paintDeviceHighlight(snapshot, selected, metric);
         }
+        s_lastHighlightIndex = highlight;
     }
-    s_lastSnapshotStamp = snapshot.fetchedAtMs;
 
     const bool fresh = snapshot.valid && snapshot.fresh && wifiConnected;
     if (fresh != s_lastFresh || wifiConnected != s_lastWifi) paintFooter(fresh, wifiConnected);

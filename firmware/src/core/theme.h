@@ -26,4 +26,10 @@ namespace Theme {
     constexpr uint16_t SKY      = 0x55BF;  // #54B6FF  Weather
     constexpr uint16_t LILAC    = 0xC43F;  // #C385FF  Codex
     constexpr uint16_t BLUE     = 0x3C1E;  // #3B82F6  Antigravity
+
+    // Shared with the management preview; keep indices stable for saved settings.
+    constexpr uint16_t STATUS_COLORS[] = {
+        0x262B, 0xED81, 0xEA28, 0x6B8F, 0x0923,
+        0x55BF, 0xC43F, 0xF9AE, 0xFC49, 0xCE9F
+    };
 }

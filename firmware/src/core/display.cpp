@@ -103,7 +103,12 @@ void Display::backlightOff() { analogWrite(TFT_BL, BL_OFF);  }
 void Display::setInvert(bool on) { tft.invertDisplay(on); }
 
 void Display::clear() {
-    tft.fillScreen(Theme::BG);
+    // Yield between bounded SPI writes without holding a display transaction open.
+    constexpr int STRIP_H = 40;
+    for (int y = 0; y < SCREEN_H; y += STRIP_H) {
+        tft.fillRect(0, y, SCREEN_W, min(STRIP_H, SCREEN_H - y), Theme::BG);
+        yield();
+    }
 }
 
 uint16_t Display::usageColor(float pct) {

@@ -4,10 +4,10 @@
 
 ## 必须遵守
 
-1. 正常屏幕只有一个，包含 VT323-86 主时钟、月日、CPU/LOAD/RAM/NET/PING 灯阵和底部状态线。
-2. 分钟变化时先清空整个时间矩形，再整行重画。每秒只更新独立的冒号像素区域。
+1. 正常屏幕只有一个，包含 VT323-86 主时钟、月日、CPU/LOAD/RAM/NET/PING 灯阵和左下角选中格读数。
+2. 时钟只更新变化的字形像素和冒号，不整块擦除时间矩形。
 3. 设备灯从左到右，CPU/LOAD/RAM/NET 共用列坐标，最多 10 列。PING 合用一个区域，ICMP 和 TCP 各探测独立成灯。
-4. `Screen::tick()` 只刷新发生变化的时间、灯或状态线区域。
+4. `Screen::tick()` 只刷新发生变化的时间、灯、高亮框或读数区域。
 5. ESP8266 不保存 Beszel 账号、密码或 Token。只允许访问局域网 Bridge 的精简 JSON。
 6. Bridge 使用专用 Beszel `readonly` 用户，只监听局域网，不加入 Cloudflare Tunnel。
 7. 配置文件必须保持 `smalltv-beszel/1` schema；导入时拒绝旧 `glimmer` 备份。

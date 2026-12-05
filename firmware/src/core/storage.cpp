@@ -49,6 +49,10 @@ bool Storage::validWebPassword(const String& password) {
     return true;
 }
 
+static bool validRotateSec(int seconds) {
+    return seconds == 1 || seconds == 3 || seconds == 5 || seconds == 10;
+}
+
 void Storage::normalize(Settings& s) {
     if (s.refreshSec < 10) s.refreshSec = 10;
     if (s.refreshSec > 600) s.refreshSec = 600;
@@ -62,6 +66,35 @@ void Storage::normalize(Settings& s) {
     if (s.tzMinutes > 840) s.tzMinutes = 840;
     if (s.bridgeUrl.length() > 160) s.bridgeUrl.remove(160);
     if (s.deviceOrder.length() > 160) s.deviceOrder = "";
+    if (!validRotateSec(s.rotateSec)) s.rotateSec = Settings{}.rotateSec;
+    for (size_t i = 0; i < sizeof(s.statusColors); ++i) {
+        if (s.statusColors[i] > 9) s.statusColors[i] = static_cast<uint8_t>(i);
+    }
+}
+
+bool Storage::applyRotateSec(JsonVariantConst value, Settings& s) {
+    if (value.isUnbound()) return true;
+    if (!value.is<int>()) return false;
+    const int seconds = value.as<int>();
+    if (!validRotateSec(seconds)) return false;
+    s.rotateSec = static_cast<uint8_t>(seconds);
+    return true;
+}
+
+bool Storage::applyStatusColors(JsonVariantConst value, Settings& s) {
+    if (value.isUnbound()) return true;
+    const JsonArrayConst items = value.as<JsonArrayConst>();
+    uint8_t colors[sizeof(s.statusColors)];
+    if (items.size() != sizeof(colors)) return false;
+    size_t i = 0;
+    for (JsonVariantConst item : items) {
+        if (!item.is<int>()) return false;
+        const int color = item.as<int>();
+        if (color < 0 || color > 9) return false;
+        colors[i++] = static_cast<uint8_t>(color);
+    }
+    memcpy(s.statusColors, colors, sizeof(colors));
+    return true;
 }
 
 Settings Storage::load() {
@@ -124,6 +157,8 @@ Settings Storage::load() {
     s.nightBrightness = doc["night_brightness"] | s.nightBrightness;
     s.invertDisplay = doc["invert_display"] | true;
     s.showTemperature = doc["show_temperature"] | true;
+    applyRotateSec(doc["rotate_sec"], s);
+    applyStatusColors(doc["status_colors"], s);
     Storage::normalize(s);
     return s;
 }
@@ -151,6 +186,9 @@ void Storage::encode(JsonDocument& doc, const Settings& s) {
     doc["night_brightness"] = s.nightBrightness;
     doc["invert_display"] = s.invertDisplay;
     doc["show_temperature"] = s.showTemperature;
+    doc["rotate_sec"] = s.rotateSec;
+    JsonArray statusColors = doc["status_colors"].to<JsonArray>();
+    for (uint8_t color : s.statusColors) statusColors.add(color);
 }
 
 bool Storage::backup(const JsonDocument& doc) {

@@ -63,6 +63,9 @@ static void settingsDoc(JsonDocument& doc, const Settings& s, bool masked) {
     doc["nightBrightness"] = s.nightBrightness;
     doc["invertDisplay"] = s.invertDisplay;
     doc["showTemperature"] = s.showTemperature;
+    doc["rotateSec"] = s.rotateSec;
+    JsonArray statusColors = doc["statusColors"].to<JsonArray>();
+    for (uint8_t color : s.statusColors) statusColors.add(color);
 }
 
 static void handleState() {
@@ -242,6 +245,14 @@ static void handlePostSettings() {
     }
     if (doc["invertDisplay"].is<bool>()) updated.invertDisplay = doc["invertDisplay"].as<bool>();
     if (doc["showTemperature"].is<bool>()) updated.showTemperature = doc["showTemperature"].as<bool>();
+    if (!Storage::applyRotateSec(doc["rotateSec"], updated)) {
+        sendError(400, "高亮轮换间隔必须为 1、3、5 或 10 秒");
+        return;
+    }
+    if (!Storage::applyStatusColors(doc["statusColors"], updated)) {
+        sendError(400, "状态颜色必须包含 5 个 0–9 的整数");
+        return;
+    }
     Storage::normalize(updated);
     if (updated.nightEnabled && updated.nightStart == updated.nightEnd) {
         sendError(400, "夜间模式的开始时间和结束时间需要不同");
@@ -295,6 +306,13 @@ static void handleImport() {
         || (!doc["web_password"].isNull()
             && (!doc["web_password"].is<const char*>() || !Storage::validWebPassword(doc["web_password"].as<const char*>())))) {
         sendError(400, "请使用本设备导出的设置备份");
+        return;
+    }
+
+    Settings imported;
+    if (!Storage::applyRotateSec(doc["rotate_sec"], imported)
+        || !Storage::applyStatusColors(doc["status_colors"], imported)) {
+        sendError(400, "备份中的高亮轮换间隔或状态颜色无效");
         return;
     }
 

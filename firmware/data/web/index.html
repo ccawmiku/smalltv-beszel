@@ -51,6 +51,14 @@
           <legend>屏幕</legend>
           <label>常规亮度<input name="brightness" type="range" min="5" max="100" step="1"><output id="brightnessOut"></output></label>
           <label>时区偏移（分钟）<input name="tzMinutes" type="number" min="-720" max="840" step="15" required></label>
+          <label>灯位高亮切换间隔（秒）
+            <select name="rotateSec">
+              <option value="1">1</option>
+              <option value="3">3</option>
+              <option value="5" selected>5</option>
+              <option value="10">10</option>
+            </select>
+          </label>
           <label>Beszel 刷新间隔（秒）<input name="refreshSec" type="number" min="10" max="600" required></label>
           <div class="checks">
             <label><input name="invertDisplay" type="checkbox"> 屏幕反色</label>
@@ -62,6 +70,16 @@
           </div>
           <label>夜间亮度<input name="nightBrightness" type="range" value="15" min="5" max="100" step="1"><output id="nightBrightnessOut"></output></label>
           <p class="hint">使用设备时区，可跨午夜。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>状态灯颜色</legend>
+          <p class="hint">每种状态可单独选择颜色；低亮用于闪烁的暗相和无流量指示。</p>
+          <label>正常<select name="statusColor0"></select></label>
+          <label>警告<select name="statusColor1"></select></label>
+          <label>危险<select name="statusColor2"></select></label>
+          <label>未知<select name="statusColor3"></select></label>
+          <label>低亮<select name="statusColor4"></select></label>
         </fieldset>
 
         <div class="save-row">

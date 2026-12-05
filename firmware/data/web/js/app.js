@@ -4,16 +4,21 @@ const preview = $('#preview');
 const ctx = preview.getContext('2d');
 const P = {
   bg:'#000000', ink:'#fff8e8', dim:'#d8cdb8', line:'#34293f', amber:'#ffd23f', colon:'#ff5247',
-  mint:'#8fe574', lilac:'#c385ff', sky:'#54b6ff',
-  leds:['#22c55e', '#eab308', '#ef4444', '#6b7280', '#082418']
+  mint:'#8fe574', lilac:'#c385ff', sky:'#54b6ff'
 };
 const GREEN = 0, YELLOW = 1, RED = 2, GRAY = 3, DIM = 4;
+const DEFAULT_ROTATE_SEC = 5;
+const DEFAULT_STATUS_COLORS = [0, 1, 2, 3, 4];
+const STATUS_PALETTE = [
+  ['翠绿', 0x262B], ['金黄', 0xED81], ['亮红', 0xEA28], ['灰色', 0x6B8F], ['暗绿（低亮）', 0x0923],
+  ['天蓝', 0x55BF], ['薰衣草紫', 0xC43F], ['玫瑰粉', 0xF9AE], ['橙色', 0xFC49], ['冰蓝', 0xCE9F]
+];
+const STATUS_PALETTE_CSS = STATUS_PALETTE.map(([, rgb565]) => rgb565ToCss(rgb565));
+const statusColorInputs = DEFAULT_STATUS_COLORS.map((index) => form.elements[`statusColor${index}`]);
 const BANK_LEFT = 51, BANK_WIDTH = 182, COLUMNS = 10, PROBE_PITCH = 11;
 const BEAT_MS = 125, NET_BLINK_ABOVE_BPS = 500000;
 const ROW = { CPU: 102, LOAD: 123, RAM: 144, NET: 165, PING: 190 };
-const HISTORY = { x: 120, y: 210, width: 110, height: 22, sampleMs: 300000, points: 288 };
-let previewHistory = [];
-let lastPreviewSample = 0;
+const VALUE_Y = 221;
 const TAG_COLORS = ['#fff8e8', '#ffd23f', '#8fe574', '#3b82f6', '#c385ff'];
 const TAG_NAMES = ['白色', '黄色', '绿色', '蓝色', '紫色'];
 const LABEL_COLOR = { CPU: P.ink, LOAD: P.amber, RAM: P.lilac, NET: P.mint, PING: P.sky };
@@ -27,6 +32,8 @@ let settings = null;
 let latestState = null;
 let stateReceivedAt = 0;
 let clockFontReady = false;
+let previousClock;
+let previousClockFontReady;
 let deviceOrder = [];
 let devicePreferences = [];
 let characterImage = null;
@@ -35,6 +42,30 @@ if (typeof Image !== 'undefined') {
   characterImage.src = '/character.png';
   characterImage.onload = () => latestState && drawPreview(latestState);
 }
+
+function rgb565ToCss(rgb565) {
+  const r = (rgb565 >> 11) & 31, g = (rgb565 >> 5) & 63, b = rgb565 & 31;
+  const rgb = ((r << 3) | (r >> 2)) * 65536 + ((g << 2) | (g >> 4)) * 256 + ((b << 3) | (b >> 2));
+  return `#${rgb.toString(16).padStart(6, '0')}`;
+}
+
+function normalizeRotateSec(value) {
+  return [1, 3, 5, 10].includes(value) ? value : DEFAULT_ROTATE_SEC;
+}
+
+function normalizeStatusColors(value) {
+  if (!Array.isArray(value) || value.length !== DEFAULT_STATUS_COLORS.length) return [...DEFAULT_STATUS_COLORS];
+  return DEFAULT_STATUS_COLORS.map((fallback, state) => {
+    const index = value[state];
+    return Number.isInteger(index) && index >= 0 && index < STATUS_PALETTE.length ? index : fallback;
+  });
+}
+
+const statusColorOptions = STATUS_PALETTE.map(([name], index) => `<option value="${index}">${name}</option>`).join('');
+statusColorInputs.forEach((input, index) => {
+  input.innerHTML = statusColorOptions;
+  input.value = index;
+});
 
 function setMessage(text, error = false) {
   const el = $('#message');
@@ -63,7 +94,8 @@ function lamp(index, count, center, level) {
   const size = count <= 4 ? 19 : count <= 7 ? 16 : 13;
   const x = lampX(index, count);
   const y = center - Math.floor(size / 2);
-  rect(x, y, size, size, P.leds[level]);
+  const indexColor = (settings?.statusColors ?? DEFAULT_STATUS_COLORS)[level];
+  rect(x, y, size, size, STATUS_PALETTE_CSS[indexColor]);
 }
 
 function level(value, fallback = GRAY) {
@@ -127,35 +159,47 @@ function paintNumber(value, x, y, color, scale = 3) {
 }
 
 function drawTime(d) {
-  const hh = d ? twoDigits(d.getUTCHours()) : '--';
-  const mm = d ? twoDigits(d.getUTCMinutes()) : '--';
-  const hourColor = d ? P.ink : P.dim;
-  const minuteColor = d ? P.amber : P.dim;
-  if (clockFontReady) {
-    ctx.font = '86px VT323';
-    ctx.textBaseline = 'alphabetic';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = hourColor;
-    ctx.fillText(hh, 4, 58);
-    ctx.fillStyle = minuteColor;
-    ctx.fillText(mm, 88, 58);
-  } else {
-    paintNumber(d?.getUTCHours(), 4, 14, hourColor, 6);
-    paintNumber(d?.getUTCMinutes(), 88, 14, minuteColor, 6);
-  }
-  if (d) {
-    if (d.getUTCSeconds() % 2 === 0) {
-      rect(76, 23, 7, 7, P.colon);
-      rect(76, 43, 7, 7, P.colon);
+  const first = previousClock === undefined;
+  if (first) rect(0, 0, 240, 72, P.bg);
+  const drawLarge = (value, oldValue, x, color) => {
+    if (!first && previousClockFontReady === clockFontReady && value === oldValue) return;
+    rect(x, 2, 72, 67, P.bg);
+    if (clockFontReady) {
+      ctx.font = '86px VT323';
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = color;
+      ctx.fillText(value == null ? '--' : twoDigits(value), x, 58); // 2 + VLW font ascent (56)
+    } else {
+      paintNumber(value, x + 4, 14, color, 6);
     }
-    rect(164, 48, 24, 16, P.bg);
-    paintNumber(d.getUTCSeconds(), 164, 48, '#c385ff', 2);
-    paintNumber(d.getUTCMonth() + 1, 204, 2, P.ink);
-    rect(204, 27, 33, 1, P.line);
-    paintNumber(d.getUTCDate(), 204, 32, P.dim);
+  };
+  drawLarge(d?.getUTCHours(), previousClock?.getUTCHours(), 4, d ? P.ink : P.dim);
+  drawLarge(d?.getUTCMinutes(), previousClock?.getUTCMinutes(), 88, d ? P.amber : P.dim);
+
+  if (first || d?.getUTCMonth() !== previousClock?.getUTCMonth()) {
+    rect(204, 2, 33, 21, P.bg);
+    if (d) paintNumber(d.getUTCMonth() + 1, 204, 2, P.ink);
   }
+  if (first || d?.getUTCDate() !== previousClock?.getUTCDate()) {
+    rect(204, 32, 33, 21, P.bg);
+    if (d) paintNumber(d.getUTCDate(), 204, 32, P.dim);
+  }
+  if (first || Boolean(d) !== Boolean(previousClock)) rect(204, 27, 33, 1, d ? P.line : P.bg);
+  if (first || d?.getUTCSeconds() !== previousClock?.getUTCSeconds()) {
+    rect(164, 44, 24, 16, P.bg);
+    paintNumber(d?.getUTCSeconds(), 164, 44, P.lilac, 2);
+  }
+  const colonLit = (date) => date?.getUTCSeconds() % 2 === 0;
+  if (first || colonLit(d) !== colonLit(previousClock)) {
+    const color = colonLit(d) ? P.colon : P.bg;
+    rect(76, 23, 7, 7, color);
+    rect(76, 43, 7, 7, color);
+  }
+  previousClock = d;
+  previousClockFontReady = clockFontReady;
   const timeLabel = $('#clock-label');
-  const label = `${hh}:${mm}`;
+  const label = d ? `${twoDigits(d.getUTCHours())}:${twoDigits(d.getUTCMinutes())}` : '--:--';
   if (timeLabel.textContent !== label) timeLabel.textContent = label;
 }
 
@@ -178,52 +222,18 @@ function orderedDevices(items) {
     .map(({ item }) => item);
 }
 
-function drawPixelLine(x0, y0, x1, y1, color) {
-  let dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-  let dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-  let error = dx + dy;
-  while (true) {
-    rect(x0, y0, 1, 1, color);
-    if (x0 === x1 && y0 === y1) break;
-    const twice = 2 * error;
-    if (twice >= dy) { error += dy; x0 += sx; }
-    if (twice <= dx) { error += dx; y0 += sy; }
-  }
-}
-
-function drawHistory(devices, selected, now) {
-  const history = previewHistory;
-  if (!history.length) history.push(devices.map(device => Number.isFinite(device.c) ? device.c : null));
-  if (now - lastPreviewSample >= HISTORY.sampleMs) {
-    history.push(devices.map(device => Number.isFinite(device.c) ? device.c : null));
-    if (history.length > HISTORY.points) history.shift();
-    lastPreviewSample = now;
-  }
-  if (selected < 0 || selected >= devices.length) return;
-  const span = HISTORY.points - history.length;
-  let previous = null;
-  history.forEach((sample, index) => {
-    const value = sample[selected];
-    if (!Number.isFinite(value) || value < 0) { previous = null; return; }
-    const x = HISTORY.x + Math.round((span + index) * (HISTORY.width - 1) / (HISTORY.points - 1));
-    const y = HISTORY.y + HISTORY.height - 2 - Math.round(Math.max(0, Math.min(100, value)) * (HISTORY.height - 4) / 100);
-    if (previous) drawPixelLine(previous.x, previous.y, x, y, P.mint);
-    previous = { x, y };
-  });
-}
-
 function drawPreview(state) {
   const elapsed = Math.max(0, performance.now() - stateReceivedAt);
-  const uptime = state.uptime_ms ?? (state.uptime_s || 0) * 1000;
+  const uptime = ((state.uptime_ms ?? (state.uptime_s || 0) * 1000) + elapsed) >>> 0;
   const epoch = state.epoch_ms ?? (state.epoch || 0) * 1000;
   const hasTime = state.time_synced || epoch > 1000000000000;
   const clock = hasTime ? epoch + elapsed : null;
-  const beat = Math.floor((clock ?? ((uptime + elapsed) >>> 0)) / BEAT_MS) % 4;
+  const beat = Math.floor((clock ?? uptime) / BEAT_MS) % 4;
   const devices = orderedDevices(state.devices?.items ?? fallbackDevices(state));
   const icmp = (state.network?.icmp || []).slice(0, 16);
   const tcp = (state.network?.tcp || []).slice(0, 16);
 
-  rect(0, 0, 240, 240, P.bg);
+  rect(0, 72, 240, 168, P.bg);
   drawTime(clock === null ? null : new Date(clock + (settings?.tzMinutes ?? 480) * 60000));
   for (let x = 8; x < 233; x += 5) {
     rect(x, 72, 1, 1, P.line);
@@ -237,15 +247,18 @@ function drawPreview(state) {
     ctx.fillText(name, 10, y);
   }
 
+  const probes = [...icmp, ...tcp];
+  const probeLevels = probes.map((point, index) => level(point.v, probeLevel(point, index >= icmp.length)));
   const allGreen = devices.length > 0 && devices.every(device => {
     const cpu = Number(device.c);
     const net = Number(device.b);
     return level(device.s) === GREEN && level(device.l) === GREEN && level(device.r) === GREEN
       && Number.isFinite(cpu) && cpu >= 0 && cpu <= 15
       && Number.isFinite(net) && net > 0 && net <= NET_BLINK_ABOVE_BPS;
-  }) && [...icmp, ...tcp].every(point => level(point.v, probeLevel(point, false)) === GREEN);
-  if (allGreen) {
-    if (characterImage?.complete && characterImage.naturalWidth) ctx.drawImage(characterImage, 44, 78, 152, 152);
+  }) && probeLevels.every(value => value === GREEN);
+  if (allGreen && characterImage?.complete && characterImage.naturalWidth) {
+    rect(0, 73, 240, 167, P.bg);
+    ctx.drawImage(characterImage, 44, 78, 152, 152);
     return;
   }
 
@@ -264,13 +277,13 @@ function drawPreview(state) {
     lamp(index, devices.length, ROW.NET, netLevel(status, device.b, beat));
   });
 
-  const probes = [...icmp, ...tcp];
-  probes.forEach((point, index) => {
+  probeLevels.forEach((value, index) => {
     const y = ROW.PING + Math.floor(index / columns(probes.length)) * PROBE_PITCH;
-    lamp(index, probes.length, y, level(point.v, probeLevel(point, index >= icmp.length)));
+    lamp(index, probes.length, y, value);
   });
   const totalSlots = devices.length * 4;
-  const selectedSlot = totalSlots ? Math.floor(uptime / 5000) % totalSlots : -1;
+  const rotateMs = (settings?.rotateSec ?? DEFAULT_ROTATE_SEC) * 1000;
+  const selectedSlot = totalSlots ? Math.floor(uptime / rotateMs) % totalSlots : -1;
   if (selectedSlot >= 0) {
     const metric = Math.floor(selectedSlot / devices.length);
     const deviceIndex = selectedSlot % devices.length;
@@ -283,18 +296,18 @@ function drawPreview(state) {
     rect(x - 2, y + size + 1, size + 4, 1, P.ink);
     rect(x - 2, y - 2, 1, size + 4, P.ink);
     rect(x + size + 1, y - 2, 1, size + 4, P.ink);
-    const reading = metric === 0 ? `${device.c ?? '--'}%`
-      : metric === 1 ? `${device.lp ?? '--'}`
-      : metric === 2 ? `${device.rp ?? '--'}%`
-      : Number(device.b) >= 1000000 ? `${(device.b / 1000000).toFixed(1)}MB/s`
-      : Number(device.b) >= 1000 ? `${(device.b / 1000).toFixed(1)}KB/s` : `${device.b ?? '--'}B/s`;
+    const value = [device.c, device.lp, device.rp, device.b][metric];
+    const reading = !Number.isFinite(value) || value < 0 ? '--'
+      : metric === 0 || metric === 2 ? `${value}%`
+      : metric === 1 ? String(value)
+      : value >= 1000000 ? `${(Math.round(value / 100000) / 10).toFixed(1)}MB/s`
+      : value >= 1000 ? `${(Math.round(value / 100) / 10).toFixed(1)}KB/s` : `${value}B/s`;
     ctx.fillStyle = P.ink;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.font = '12px Silkscreen';
-    ctx.fillText(`${['CPU','LOAD','RAM','NET'][metric]} ${reading}`, 8, HISTORY.y + HISTORY.height / 2);
+    ctx.fillText(`${['CPU','LOAD','RAM','NET'][metric]} ${reading}`, 8, VALUE_Y);
   }
-  if (icmp.length + tcp.length <= 8) drawHistory(devices, selectedSlot < 0 ? -1 : selectedSlot % devices.length, uptime + elapsed);
 }
 
 function ensureDevicePreferences(devices) {
@@ -433,7 +446,13 @@ async function loadState() {
 }
 
 function applySettings(data) {
-  settings = data;
+  settings = {
+    ...data,
+    rotateSec: normalizeRotateSec(data.rotateSec),
+    statusColors: normalizeStatusColors(data.statusColors)
+  };
+  form.elements.rotateSec.value = settings.rotateSec;
+  statusColorInputs.forEach((input, state) => { input.value = settings.statusColors[state]; });
   deviceOrder = Array.isArray(data.deviceOrder) ? data.deviceOrder.map(String) : [];
   devicePreferences = Array.isArray(data.devicePreferences) ? data.devicePreferences.map(item => ({
     id: String(item.id || ''), label: String(item.label || ''), color: Number(item.color) || 0
@@ -483,6 +502,8 @@ form.addEventListener('submit', async (event) => {
     wifiPass: form.elements.wifiPass.value,
     bridgeUrl: form.elements.bridgeUrl.value.trim(),
     refreshSec: Number(form.elements.refreshSec.value),
+    rotateSec: normalizeRotateSec(Number(form.elements.rotateSec.value)),
+    statusColors: normalizeStatusColors(statusColorInputs.map(input => Number(input.value))),
     brightness: Number(form.elements.brightness.value),
     tzMinutes: Number(form.elements.tzMinutes.value),
     invertDisplay: form.elements.invertDisplay.checked,

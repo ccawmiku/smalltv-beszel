@@ -26,12 +26,16 @@ struct Settings {
     uint8_t nightBrightness = 15;
     bool invertDisplay = true;
     bool showTemperature = true;
+    uint8_t rotateSec = 5;      // 高亮轮换间隔：1/3/5/10 秒
+    uint8_t statusColors[5] = {0, 1, 2, 3, 4};  // 状态颜色对应的调色板索引（0–9）
 };
 
 namespace Storage {
     void begin();
     Settings load();
     void normalize(Settings& s);
+    bool applyRotateSec(JsonVariantConst value, Settings& s);
+    bool applyStatusColors(JsonVariantConst value, Settings& s);
     bool validWebPassword(const String& password);
     void encode(JsonDocument& doc, const Settings& s);
     bool save(const Settings& s);
