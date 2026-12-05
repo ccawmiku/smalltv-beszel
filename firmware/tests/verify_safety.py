@@ -37,7 +37,9 @@ assert 'Never stream the raw config file' in web
 
 storage = read('core/storage.cpp')
 assert 'strcmp(schema, "smalltv-beszel/1") != 0' in storage
-assert 'Old glimmer configurations are never imported' in storage
+assert 'readBackup(doc)' in storage
+assert 'Storage::backup(doc)' in web
+assert 'EEPROM_BYTES = 4096' in storage
 
 main = read('main.cpp')
 assert 'WiFi.softAP(mainSetupApSsid());' in main

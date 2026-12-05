@@ -12,6 +12,8 @@ struct BeszelDeviceSquare {
     uint8_t load = 3;    // green/yellow/red
     uint8_t ram = 3;     // green/yellow/red
     int16_t cpu = -1;
+    int16_t loadPct = -1;
+    int16_t ramPct = -1;
     int64_t netBPS = -1;
 };
 

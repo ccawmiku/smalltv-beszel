@@ -11,7 +11,7 @@ const GREEN = 0, YELLOW = 1, RED = 2, GRAY = 3, DIM = 4;
 const BANK_LEFT = 51, BANK_WIDTH = 182, COLUMNS = 10, PROBE_PITCH = 11;
 const BEAT_MS = 125, NET_BLINK_ABOVE_BPS = 500000;
 const ROW = { CPU: 102, LOAD: 123, RAM: 144, NET: 165, PING: 190 };
-const HISTORY = { x: 10, y: 207, width: 220, height: 25, sampleMs: 300000, points: 288 };
+const HISTORY = { x: 120, y: 210, width: 110, height: 22, sampleMs: 300000, points: 288 };
 let previewHistory = [];
 let lastPreviewSample = 0;
 const TAG_COLORS = ['#fff8e8', '#ffd23f', '#8fe574', '#3b82f6', '#c385ff'];
@@ -29,6 +29,12 @@ let stateReceivedAt = 0;
 let clockFontReady = false;
 let deviceOrder = [];
 let devicePreferences = [];
+let characterImage = null;
+if (typeof Image !== 'undefined') {
+  characterImage = new Image();
+  characterImage.src = '/character.png';
+  characterImage.onload = () => latestState && drawPreview(latestState);
+}
 
 function setMessage(text, error = false) {
   const el = $('#message');
@@ -231,6 +237,18 @@ function drawPreview(state) {
     ctx.fillText(name, 10, y);
   }
 
+  const allGreen = devices.length > 0 && devices.every(device => {
+    const cpu = Number(device.c);
+    const net = Number(device.b);
+    return level(device.s) === GREEN && level(device.l) === GREEN && level(device.r) === GREEN
+      && Number.isFinite(cpu) && cpu >= 0 && cpu <= 15
+      && Number.isFinite(net) && net > 0 && net <= NET_BLINK_ABOVE_BPS;
+  }) && [...icmp, ...tcp].every(point => level(point.v, probeLevel(point, false)) === GREEN);
+  if (allGreen) {
+    if (characterImage?.complete && characterImage.naturalWidth) ctx.drawImage(characterImage, 44, 78, 152, 152);
+    return;
+  }
+
   devices.forEach((device, index) => {
     const pref = devicePreferences.find(item => item.id === deviceKey(device));
     const label = (pref?.label || String(index + 1).padStart(2, '0')).slice(0, 2);
@@ -251,17 +269,32 @@ function drawPreview(state) {
     const y = ROW.PING + Math.floor(index / columns(probes.length)) * PROBE_PITCH;
     lamp(index, probes.length, y, level(point.v, probeLevel(point, index >= icmp.length)));
   });
-  const selected = devices.length ? Math.floor(uptime / 5000) % devices.length : -1;
-  if (selected >= 0) {
+  const totalSlots = devices.length * 4;
+  const selectedSlot = totalSlots ? Math.floor(uptime / 5000) % totalSlots : -1;
+  if (selectedSlot >= 0) {
+    const metric = Math.floor(selectedSlot / devices.length);
+    const deviceIndex = selectedSlot % devices.length;
+    const device = devices[deviceIndex];
     const size = devices.length <= 4 ? 19 : devices.length <= 7 ? 16 : 13;
-    const frameX = lampX(selected, devices.length) - 3;
-    const frameY = 74, frameW = size + 6, frameH = ROW.NET + Math.floor(size / 2) + 3 - frameY;
-    rect(frameX, frameY, frameW, 1, P.ink);
-    rect(frameX, frameY + frameH - 1, frameW, 1, P.ink);
-    rect(frameX, frameY, 1, frameH, P.ink);
-    rect(frameX + frameW - 1, frameY, 1, frameH, P.ink);
+    const center = [ROW.CPU, ROW.LOAD, ROW.RAM, ROW.NET][metric];
+    const x = lampX(deviceIndex, devices.length);
+    const y = center - Math.floor(size / 2);
+    rect(x - 2, y - 2, size + 4, 1, P.ink);
+    rect(x - 2, y + size + 1, size + 4, 1, P.ink);
+    rect(x - 2, y - 2, 1, size + 4, P.ink);
+    rect(x + size + 1, y - 2, 1, size + 4, P.ink);
+    const reading = metric === 0 ? `${device.c ?? '--'}%`
+      : metric === 1 ? `${device.lp ?? '--'}%`
+      : metric === 2 ? `${device.rp ?? '--'}%`
+      : Number(device.b) >= 1000000 ? `${(device.b / 1000000).toFixed(1)}MB/s`
+      : Number(device.b) >= 1000 ? `${(device.b / 1000).toFixed(1)}KB/s` : `${device.b ?? '--'}B/s`;
+    ctx.fillStyle = P.ink;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '11px monospace';
+    ctx.fillText(`${['CPU','LOAD','RAM','NET'][metric]} ${reading}`, 8, HISTORY.y + HISTORY.height / 2);
   }
-  if (icmp.length + tcp.length <= 8) drawHistory(devices, selected, uptime + elapsed);
+  if (icmp.length + tcp.length <= 8) drawHistory(devices, selectedSlot < 0 ? -1 : selectedSlot % devices.length, uptime + elapsed);
 }
 
 function ensureDevicePreferences(devices) {

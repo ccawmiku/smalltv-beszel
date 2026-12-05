@@ -73,13 +73,15 @@ type DevicesSummary struct {
 
 // DeviceSignal contains the compact values and identity required by the display.
 type DeviceSignal struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	State  int    `json:"s"`
-	Load   int    `json:"l"`
-	RAM    int    `json:"r"`
-	CPU    int    `json:"c"`
-	NetBPS int64  `json:"b"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	State    int    `json:"s"`
+	Load     int    `json:"l"`
+	RAM      int    `json:"r"`
+	CPU      int    `json:"c"`
+	NetBPS   int64  `json:"b"`
+	LoadPct  int    `json:"lp"`
+	RAMPct   int    `json:"rp"`
 }
 
 type NetworkSummary struct {
@@ -552,10 +554,12 @@ func summarizeDevices(hosts []Host) DevicesSummary {
 			ID:     host.ID,
 			Name:   host.Name,
 			State:  state,
-			Load:   loadSignal(loadValue(host)),
-			RAM:    thresholdSignal(host.Mem),
-			CPU:    host.CPU,
-			NetBPS: host.NetBPS,
+			Load:    loadSignal(loadValue(host)),
+			RAM:     thresholdSignal(host.Mem),
+			CPU:     host.CPU,
+			NetBPS:  host.NetBPS,
+			LoadPct: loadValue(host),
+			RAMPct:  host.Mem,
 		})
 	}
 	return summary

@@ -16,7 +16,7 @@ constexpr int TIME_H = 67;
 constexpr int HOURS_X = 4;
 constexpr int MINUTES_X = 88;
 constexpr int SECONDS_X = 164;
-constexpr int SECONDS_Y = 48;
+constexpr int SECONDS_Y = 44;
 constexpr int CLOCK_TEXT_Y = 2;
 constexpr int COLON_X = 76;
 constexpr int DATE_X = 204;
@@ -24,10 +24,10 @@ constexpr int EDGE_X = 8;
 constexpr int EDGE_W = 225;
 constexpr int CLOCK_RULE_Y = 72;
 constexpr int PROBE_RULE_Y = 178;
-constexpr int HISTORY_X = 10;
-constexpr int HISTORY_Y = 207;
-constexpr int HISTORY_W = 220;
-constexpr int HISTORY_H = 25;
+constexpr int HISTORY_X = 120;
+constexpr int HISTORY_Y = 210;
+constexpr int HISTORY_W = 110;
+constexpr int HISTORY_H = 22;
 constexpr uint32_t HISTORY_SAMPLE_MS = 5UL * 60 * 1000;
 constexpr int HISTORY_POINTS = 288;
 
@@ -49,6 +49,7 @@ uint16_t s_historySamples = 0;
 uint16_t s_historyCursor = 0;
 uint32_t s_lastHistorySampleMs = 0;
 bool s_historyInitialized = false;
+bool s_characterShown = false;
 int8_t s_lastHighlightIndex = -1;
 bool s_lastFresh = false;
 bool s_lastWifi = false;
@@ -214,15 +215,60 @@ void sampleHistory(const BeszelSnapshot& snapshot, uint32_t nowMs) {
     if (s_historySamples < HISTORY_POINTS) ++s_historySamples;
 }
 
-int selectedDeviceIndex(const BeszelSnapshot& snapshot, uint32_t nowMs) {
-    return snapshot.deviceCount ? static_cast<int>((nowMs / 5000UL) % snapshot.deviceCount) : -1;
+int selectedIndicatorIndex(const BeszelSnapshot& snapshot, uint32_t nowMs) {
+    const int count = static_cast<int>(snapshot.deviceCount) * 4;
+    return count ? static_cast<int>((nowMs / 5000UL) % count) : -1;
 }
 
-void paintDeviceHighlight(const BeszelSnapshot& snapshot, int selected) {
-    if (selected < 0 || selected >= snapshot.deviceCount) return;
+int selectedDeviceIndex(const BeszelSnapshot& snapshot, uint32_t nowMs) {
+    const int indicator = selectedIndicatorIndex(snapshot, nowMs);
+    return indicator < 0 ? -1 : indicator % snapshot.deviceCount;
+}
+
+int selectedMetricIndex(const BeszelSnapshot& snapshot, uint32_t nowMs) {
+    const int indicator = selectedIndicatorIndex(snapshot, nowMs);
+    return indicator < 0 ? -1 : indicator / snapshot.deviceCount;
+}
+
+void paintDeviceHighlight(const BeszelSnapshot& snapshot, int selected, int metric) {
+    if (selected < 0 || selected >= snapshot.deviceCount || metric < 0 || metric > 3) return;
+    const int centers[] = {Lamps::CpuY, Lamps::LoadY, Lamps::RamY, Lamps::NetY};
     const int size = Lamps::size(snapshot.deviceCount);
-    const int x = Lamps::x(selected, snapshot.deviceCount) - 3;
-    tft.drawRect(x, 74, size + 6, Lamps::NetY + size / 2 + 3 - 74, Theme::INK);
+    const int x = Lamps::x(selected, snapshot.deviceCount);
+    const int y = Lamps::y(centers[metric], snapshot.deviceCount);
+    tft.drawRect(x - 2, y - 2, size + 4, size + 4, Theme::INK);
+}
+
+void paintSelectedValue(const BeszelSnapshot& snapshot, int selected, int metric) {
+    if (selected < 0 || selected >= snapshot.deviceCount || metric < 0 || metric > 3) return;
+    const BeszelDeviceSquare& device = snapshot.devices[selected];
+    char value[24];
+    const char* label[] = {"CPU", "LOAD", "RAM", "NET"};
+    if (metric == 0) {
+        if (device.cpu < 0) snprintf(value, sizeof(value), "%s --", label[metric]);
+        else snprintf(value, sizeof(value), "%s %d%%", label[metric], device.cpu);
+    } else if (metric == 1) {
+        if (device.loadPct < 0) snprintf(value, sizeof(value), "%s --", label[metric]);
+        else snprintf(value, sizeof(value), "%s %d%%", label[metric], device.loadPct);
+    } else if (metric == 2) {
+        if (device.ramPct < 0) snprintf(value, sizeof(value), "%s --", label[metric]);
+        else snprintf(value, sizeof(value), "%s %d%%", label[metric], device.ramPct);
+    } else if (device.netBPS < 0) {
+        snprintf(value, sizeof(value), "%s --", label[metric]);
+    } else if (device.netBPS >= 1000000) {
+        const int64_t tenths = (device.netBPS + 50000) / 100000;
+        snprintf(value, sizeof(value), "NET %lld.%lldMB/s", static_cast<long long>(tenths / 10), static_cast<long long>(tenths % 10));
+    } else if (device.netBPS >= 1000) {
+        const int64_t tenths = (device.netBPS + 50) / 100;
+        snprintf(value, sizeof(value), "NET %lld.%lldKB/s", static_cast<long long>(tenths / 10), static_cast<long long>(tenths % 10));
+    } else {
+        snprintf(value, sizeof(value), "NET %lldB/s", static_cast<long long>(device.netBPS));
+    }
+    tft.fillRect(8, HISTORY_Y, 50, HISTORY_H, Theme::BG);
+    Display::useFont("DMMono-11");
+    tft.setTextDatum(ML_DATUM);
+    tft.setTextColor(Theme::INK, Theme::BG);
+    tft.drawString(value, 8, HISTORY_Y + HISTORY_H / 2);
 }
 
 void paintHistory(const BeszelSnapshot& snapshot, int selected) {
@@ -263,12 +309,14 @@ bool allDevicesSteadyGreen(const BeszelSnapshot& snapshot) {
 
 void paintCharacter() {
     tft.fillRect(0, CLOCK_RULE_Y + 1, SCREEN_W, SCREEN_H - CLOCK_RULE_Y - 1, Theme::BG);
-    tft.pushImage((SCREEN_W - CHARACTER_W) / 2, 86, CHARACTER_W, CHARACTER_H, CHARACTER_RGB565);
+    tft.pushImage((SCREEN_W - CHARACTER_W) / 2, 78, CHARACTER_W, CHARACTER_H, CHARACTER_RGB565);
 }
 
 void paintDeviceGroups(const Settings& settings, const BeszelSnapshot& snapshot, uint8_t beat, uint32_t nowMs) {
     if (allDevicesSteadyGreen(snapshot)) {
         paintCharacter();
+        s_characterShown = true;
+        s_lastHighlightIndex = selectedIndicatorIndex(snapshot, nowMs);
         s_lastSnapshotStamp = snapshot.fetchedAtMs;
         s_lastDeviceCount = snapshot.deviceCount;
         s_lastProbeCount = snapshot.icmpCount + snapshot.tcpCount;
@@ -276,11 +324,17 @@ void paintDeviceGroups(const Settings& settings, const BeszelSnapshot& snapshot,
         memcpy(s_lastPreferences, settings.devicePreferences, sizeof(s_lastPreferences));
         return;
     }
-    tft.fillRect(Lamps::BankLeft, CLOCK_RULE_Y + 1, Lamps::BankWidth,
-                 PROBE_RULE_Y - CLOCK_RULE_Y - 1, Theme::BG);
-    tft.fillRect(Lamps::BankLeft, PROBE_RULE_Y + 1, Lamps::BankWidth,
-                 Lamps::FooterY - PROBE_RULE_Y - 1, Theme::BG);
-    tft.fillRect(HISTORY_X, HISTORY_Y, HISTORY_W, HISTORY_H, Theme::BG);
+    if (s_characterShown) {
+        tft.fillRect(0, CLOCK_RULE_Y + 1, SCREEN_W, SCREEN_H - CLOCK_RULE_Y - 1, Theme::BG);
+        paintLabelsAndRules();
+        s_characterShown = false;
+    } else {
+        tft.fillRect(Lamps::BankLeft, CLOCK_RULE_Y + 1, Lamps::BankWidth,
+                     PROBE_RULE_Y - CLOCK_RULE_Y - 1, Theme::BG);
+        tft.fillRect(Lamps::BankLeft, PROBE_RULE_Y + 1, Lamps::BankWidth,
+                     Lamps::FooterY - PROBE_RULE_Y - 1, Theme::BG);
+    }
+    tft.fillRect(HISTORY_X, HISTORY_Y, SCREEN_W - HISTORY_X, HISTORY_H, Theme::BG);
 
     paintDeviceTags(settings, snapshot);
     for (int i = 0; i < snapshot.deviceCount; ++i) {
@@ -297,10 +351,13 @@ void paintDeviceGroups(const Settings& settings, const BeszelSnapshot& snapshot,
         paintLamp(i, probeCount, Lamps::probeY(i, probeCount), probe.level);
     }
 
+    paintAnimated(snapshot, beat, true);
+    const int metric = selectedMetricIndex(snapshot, nowMs);
     const int selected = selectedDeviceIndex(snapshot, nowMs);
-    paintDeviceHighlight(snapshot, selected);
     if (probeCount <= 8) paintHistory(snapshot, selected);
-    s_lastHighlightIndex = selected;
+    paintSelectedValue(snapshot, selected, metric);
+    paintDeviceHighlight(snapshot, selected, metric);
+    s_lastHighlightIndex = selectedIndicatorIndex(snapshot, nowMs);
     s_lastSnapshotStamp = snapshot.fetchedAtMs;
     s_lastDeviceCount = snapshot.deviceCount;
     s_lastProbeCount = probeCount;
@@ -350,15 +407,17 @@ void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
         || memcmp(settings.devicePreferences, s_lastPreferences, sizeof(s_lastPreferences)) != 0;
     const uint32_t previousHistorySample = s_lastHistorySampleMs;
     sampleHistory(snapshot, nowMs);
-    const int highlight = selectedDeviceIndex(snapshot, nowMs);
+    const int highlight = selectedIndicatorIndex(snapshot, nowMs);
     const bool historySampleChanged = s_lastHistorySampleMs != previousHistorySample;
     const uint8_t beat = animationBeat(utc, valid, nowMs);
     if (snapshot.fetchedAtMs != s_lastSnapshotStamp || snapshot.deviceCount != s_lastDeviceCount
         || snapshot.icmpCount + snapshot.tcpCount != s_lastProbeCount || preferencesChanged
         || highlight != s_lastHighlightIndex || historySampleChanged) {
         paintDeviceGroups(settings, snapshot, beat, nowMs);
-    } else {
+    } else if (!s_characterShown && !allDevicesSteadyGreen(snapshot)) {
         paintAnimated(snapshot, beat, false);
+        paintSelectedValue(snapshot, selectedDeviceIndex(snapshot, nowMs), selectedMetricIndex(snapshot, nowMs));
+        paintDeviceHighlight(snapshot, selectedDeviceIndex(snapshot, nowMs), selectedMetricIndex(snapshot, nowMs));
     }
 
     const bool fresh = snapshot.valid && snapshot.fresh && wifiConnected;

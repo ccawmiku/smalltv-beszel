@@ -18,9 +18,9 @@
 1. 打开设备当前 IP 的 `/update`。
 2. 先上传 `firmware.bin`。
 3. 等设备完成重启。本次从旧固件迁移时，旧配置没有新 schema，设备会直接进入 WPA2 配网热点 `smalltv-beszel-XXXX`。
-4. 本次从旧固件迁移时，用屏幕显示的密码连接热点，再用 `admin` 和初始密码登录 `http://192.168.4.1/`。升级已配置的 SmallTV Beszel 时，从仍在线的设备地址使用当前管理密码。然后上传 `littlefs.bin`。
-5. 文件系统更新会清除配置。设备再次启动同一个 `smalltv-beszel-XXXX` 热点，屏幕显示 WPA2 密码。
-6. 用 `admin` 和屏幕显示的初始密码登录配网网页。导入设置备份可恢复 WiFi、Bridge 和原管理密码，也可以重新填写设置并重启。
+4. 首次升级时，固件启动会把现有 `smalltv-beszel/1` 配置备份到专用 EEPROM 区域。等设备完成重启，并确认其仍连接原 Wi-Fi、`/api/state` 可访问后，再上传 `littlefs.bin`。
+5. LittleFS 更新后设备会重启；新固件从 EEPROM 自动恢复 Wi-Fi、Bridge、设备排序和管理设置。通常会重新出现在原局域网地址。若 EEPROM 备份无效，设备才会进入开放配网热点。
+6. 若设备进入开放配网热点，可导入设置备份或重新填写 Wi-Fi 与 Bridge 配置。
 7. 设备回到家庭网络后，使用设备 IP 或 `http://smalltv-beszel.local/`。
 
 **先固件，后文件系统。** 两个文件必须来自同一次构建。

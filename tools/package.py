@@ -100,7 +100,7 @@ def main():
         },
         'images': {},
         'flash_order': ['firmware.bin', 'littlefs.bin'],
-        'filesystem_update_erases_config': True,
+        'filesystem_update_erases_config': False,
         'verification': {
             'firmware_build': True,
             'filesystem_build': True,

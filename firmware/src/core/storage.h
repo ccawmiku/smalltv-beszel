@@ -35,5 +35,6 @@ namespace Storage {
     bool validWebPassword(const String& password);
     void encode(JsonDocument& doc, const Settings& s);
     bool save(const Settings& s);
+    bool backup(const JsonDocument& doc);
     void factoryReset();
 }

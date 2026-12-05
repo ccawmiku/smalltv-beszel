@@ -1,7 +1,41 @@
 #include "storage.h"
 #include "config.h"
 #include <LittleFS.h>
+#include <EEPROM.h>
+#include <stdint.h>
 static constexpr const char* CFG_PATH = "/config.json";
+static constexpr size_t EEPROM_BYTES = 4096;
+static constexpr uint8_t BACKUP_MAGIC[4] = {'S','T','V','1'};
+static constexpr size_t BACKUP_HEADER = 10;
+
+static uint32_t checksum(const uint8_t* bytes, size_t length) {
+    uint32_t value = 2166136261UL;
+    for (size_t i = 0; i < length; ++i) value = (value ^ bytes[i]) * 16777619UL;
+    return value;
+}
+
+static bool readBackup(JsonDocument& doc) {
+    EEPROM.begin(EEPROM_BYTES);
+    bool valid = true;
+    for (size_t i = 0; i < sizeof(BACKUP_MAGIC); ++i) valid &= EEPROM.read(i) == BACKUP_MAGIC[i];
+    const size_t length = EEPROM.read(4) | (static_cast<size_t>(EEPROM.read(5)) << 8);
+    const uint32_t expected = static_cast<uint32_t>(EEPROM.read(6))
+        | (static_cast<uint32_t>(EEPROM.read(7)) << 8)
+        | (static_cast<uint32_t>(EEPROM.read(8)) << 16)
+        | (static_cast<uint32_t>(EEPROM.read(9)) << 24);
+    if (length == 0 || length > EEPROM_BYTES - BACKUP_HEADER) valid = false;
+    String json;
+    if (valid) {
+        json.reserve(length);
+        for (size_t i = 0; i < length; ++i) json += static_cast<char>(EEPROM.read(BACKUP_HEADER + i));
+        valid = checksum(reinterpret_cast<const uint8_t*>(json.c_str()), length) == expected
+            && !deserializeJson(doc, json)
+            && doc.is<JsonObject>()
+            && strcmp(doc["schema"] | "", "smalltv-beszel/1") == 0;
+    }
+    EEPROM.end();
+    return valid;
+}
 
 void Storage::begin() {
     LittleFS.begin();
@@ -33,21 +67,28 @@ void Storage::normalize(Settings& s) {
 Settings Storage::load() {
     Settings s;
     File f = LittleFS.open(CFG_PATH, "r");
-    if (!f) return s;
-
     JsonDocument doc;
-    auto err = deserializeJson(doc, f);
-    f.close();
-    if (err || !doc.is<JsonObject>()) return s;
-
-    const char* schema = doc["schema"] | "";
-    if (strcmp(schema, "smalltv-beszel/1") != 0) {
-        // Old glimmer configurations are never imported. After the firmware-
-        // first OTA the device starts its WPA2 setup AP, allowing the matching
-        // LittleFS image and new settings to be uploaded without trusting any
-        // stale fields from another project.
-        return s;
+    bool validConfig = false;
+    if (f) {
+        const auto err = deserializeJson(doc, f);
+        f.close();
+        validConfig = !err && doc.is<JsonObject>()
+            && strcmp(doc["schema"] | "", "smalltv-beszel/1") == 0;
     }
+    if (!validConfig) {
+        doc.clear();
+        if (!readBackup(doc)) return s;
+        File restored = LittleFS.open("/config.tmp", "w");
+        if (restored) {
+            serializeJson(doc, restored);
+            restored.close();
+            LittleFS.rename("/config.tmp", CFG_PATH);
+        }
+    }
+    const char* schema = doc["schema"] | "";
+    if (strcmp(schema, "smalltv-beszel/1") != 0) return s;
+    JsonDocument backupDoc;
+    if (!readBackup(backupDoc)) backup(doc);
 
     s.wifiSSID = doc["wifi_ssid"] | "";
     s.wifiPass = doc["wifi_pass"] | "";
@@ -112,6 +153,23 @@ void Storage::encode(JsonDocument& doc, const Settings& s) {
     doc["show_temperature"] = s.showTemperature;
 }
 
+bool Storage::backup(const JsonDocument& doc) {
+    String json;
+    if (serializeJson(doc, json) == 0 || json.length() > EEPROM_BYTES - BACKUP_HEADER) return false;
+    EEPROM.begin(EEPROM_BYTES);
+    for (size_t i = 0; i < EEPROM_BYTES; ++i) EEPROM.write(i, 0xFF);
+    for (size_t i = 0; i < sizeof(BACKUP_MAGIC); ++i) EEPROM.write(i, BACKUP_MAGIC[i]);
+    const size_t length = json.length();
+    EEPROM.write(4, length & 0xFF);
+    EEPROM.write(5, (length >> 8) & 0xFF);
+    const uint32_t sum = checksum(reinterpret_cast<const uint8_t*>(json.c_str()), length);
+    for (uint8_t i = 0; i < 4; ++i) EEPROM.write(6 + i, (sum >> (i * 8)) & 0xFF);
+    for (size_t i = 0; i < length; ++i) EEPROM.write(BACKUP_HEADER + i, json[i]);
+    const bool ok = EEPROM.commit();
+    EEPROM.end();
+    return ok;
+}
+
 bool Storage::save(const Settings& s) {
     JsonDocument doc;
     encode(doc, s);
@@ -123,9 +181,15 @@ bool Storage::save(const Settings& s) {
         LittleFS.remove("/config.tmp");
         return false;
     }
-    return LittleFS.rename("/config.tmp", CFG_PATH);
+    if (!LittleFS.rename("/config.tmp", CFG_PATH)) return false;
+    backup(doc);
+    return true;
 }
 
 void Storage::factoryReset() {
     LittleFS.remove(CFG_PATH);
+    EEPROM.begin(EEPROM_BYTES);
+    for (size_t i = 0; i < sizeof(BACKUP_MAGIC); ++i) EEPROM.write(i, 0xFF);
+    EEPROM.commit();
+    EEPROM.end();
 }

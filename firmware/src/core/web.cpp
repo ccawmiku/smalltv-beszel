@@ -104,6 +104,8 @@ static void handleState() {
         item["l"] = snapshot->devices[i].load;
         item["r"] = snapshot->devices[i].ram;
         item["c"] = snapshot->devices[i].cpu;
+        item["lp"] = snapshot->devices[i].loadPct;
+        item["rp"] = snapshot->devices[i].ramPct;
         item["b"] = snapshot->devices[i].netBPS;
     }
 
@@ -304,6 +306,7 @@ static void handleImport() {
         sendError(500, "恢复设置失败");
         return;
     }
+    Storage::backup(doc);
 
     JsonDocument reply;
     reply["ok"] = true;

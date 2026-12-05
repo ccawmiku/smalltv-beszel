@@ -15,7 +15,7 @@ FILES = {*OTA_ORDER, 'flash-all.bin', DOCUMENT, 'LICENSE', 'manifest.json'}
 def verify(directory):
     manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
     assert manifest['flash_order'] == OTA_ORDER, 'OTA order must be firmware, then LittleFS'
-    assert manifest['filesystem_update_erases_config'] is True
+    assert manifest['filesystem_update_erases_config'] is False
     with zipfile.ZipFile(directory / f"smalltv-beszel-{manifest['version']}.zip") as archive:
         assert sorted(archive.namelist()) == sorted(FILES | {'SHA256SUMS'})
         for name in FILES | {'SHA256SUMS'}:

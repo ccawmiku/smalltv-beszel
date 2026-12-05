@@ -103,6 +103,8 @@ static bool parseDevices(JsonObject devices, BeszelSnapshot& out) {
         dst.load = visualLevel(item["l"]);
         dst.ram = visualLevel(item["r"]);
         dst.cpu = cpuPercent(item["c"]);
+        dst.loadPct = item["lp"].is<int>() ? cpuPercent(item["lp"]) : -1;
+        dst.ramPct = item["rp"].is<int>() ? cpuPercent(item["rp"]) : -1;
         dst.netBPS = item["b"] | -1LL;
     }
     return out.deviceCount > 0;
