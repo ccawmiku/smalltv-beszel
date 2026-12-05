@@ -35,7 +35,7 @@ bool recordBoot(uint16_t bootCount, uint32_t lastUptimeSec, uint8_t reason, cons
     if (cut > 0 && cut <= static_cast<int>(history.length())) history.remove(0, cut);
 
     char line[96];
-    snprintf(line, sizeof(line), "boot=%u up=%lus min=%lus r=%u %s\n",
+    snprintf(line, sizeof(line), "boot=%u up=%lu min=%lu r=%u %s\n",
              static_cast<unsigned>(bootCount), static_cast<unsigned long>(lastUptimeSec),
              static_cast<unsigned long>(minUptimeSec == 0xFFFFFFFF ? 0 : minUptimeSec),
              static_cast<unsigned>(reason), info ? info : "");
@@ -62,7 +62,7 @@ void parseHistory(uint16_t& bootCount, uint32_t& lastUptimeSec, uint32_t& minUpt
         unsigned long up = 0;
         unsigned long minUp = 0;
         unsigned reason = 0;
-        if (sscanf(line.c_str(), "boot=%u up=%lul min=%lul r=%u", &boot, &up, &minUp, &reason) >= 3) {
+        if (sscanf(line.c_str(), "boot=%u up=%lu min=%lu r=%u", &boot, &up, &minUp, &reason) >= 3) {
             bootCount = static_cast<uint16_t>(boot);
             lastUptimeSec = static_cast<uint32_t>(up);
             if (minUp && minUp < minUptimeSec) minUptimeSec = static_cast<uint32_t>(minUp);
@@ -113,9 +113,10 @@ const RestartLog::Entry& RestartLog::current() {
 
 void RestartLog::tick(uint32_t uptimeSec) {
     if (!s_loaded) return;
-    // 每 5 分钟落盘一次本轮存活时长，掉电或复位后仍能知道上轮跑了多久。
+    // 首次在 60 秒时落盘，之后每 60 秒刷新一次本轮存活时长。
+    // 这样即使设备短命重启，也能留下"上轮跑了多久"的证据。
     static uint32_t lastWriteSec = 0;
-    if (uptimeSec < 60 || uptimeSec - lastWriteSec < 300) return;
+    if (uptimeSec < 60 || uptimeSec - lastWriteSec < 60) return;
     lastWriteSec = uptimeSec;
 
     const uint32_t minUptime = (s_entry.minUptimeSec == 0 || s_entry.minUptimeSec == 0xFFFFFFFF)
