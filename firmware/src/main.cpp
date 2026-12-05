@@ -14,6 +14,7 @@
 
 static Settings g_settings;
 static BeszelSnapshot g_snapshot;
+static uint32_t g_wifiRecoveries = 0;
 static bool g_apMode = false;
 static bool g_settingsDirty = false;
 static bool g_refreshRequested = true;
@@ -29,6 +30,7 @@ String mainIpAddress() {
     return g_apMode ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
 }
 uint32_t mainUptimeSeconds() { return millis() / 1000UL; }
+uint32_t mainWifiRecoveries() { return g_wifiRecoveries; }
 uint32_t mainLastRefreshMs() { return g_lastRefreshMs; }
 const char* mainDevicePassword() { return g_devicePassword; }
 const char* mainWebPassword() {
@@ -192,10 +194,11 @@ void loop() {
             wifiFailCount = 0;
         } else {
             if (wifiDownSince == 0) wifiDownSince = now;
-            // 持续掉线 60 秒才介入，避免短暂抖动触发重连
-            if (now - wifiDownSince >= 60000) {
+            // 只有连续掉线 5 分钟才介入：频繁重连会触发 DHCP 重新租约，
+            // 反而让网页和取数持续卡顿。SDK 的 autoReconnect 会先自行尝试。
+            if (now - wifiDownSince >= 300000) {
                 ++wifiFailCount;
-                // 先温和重连；连续 3 次仍失败才做一次完整重连
+                // 先温和重连；连续多次仍失败才做一次完整重连
                 if (wifiFailCount < 3) {
                     WiFi.reconnect();
                 } else {
@@ -204,6 +207,7 @@ void loop() {
                     WiFi.begin(g_settings.wifiSSID.c_str(), g_settings.wifiPass.c_str());
                 }
                 wifiDownSince = now;
+                ++g_wifiRecoveries;
             }
         }
     }

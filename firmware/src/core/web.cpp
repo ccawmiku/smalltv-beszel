@@ -79,6 +79,7 @@ static void handleState() {
     doc["ssid"] = mainApMode() ? String(mainSetupApSsid()) : WiFi.SSID();
     doc["rssi"] = WiFi.RSSI();
     doc["uptime_s"] = mainUptimeSeconds();
+    doc["wifi_recoveries"] = mainWifiRecoveries();
     doc["heap"] = ESP.getFreeHeap();
     doc["maxblk"] = ESP.getMaxFreeBlockSize();
     doc["reset_reason"] = static_cast<uint32_t>(ESP.getResetInfoPtr()->reason);
