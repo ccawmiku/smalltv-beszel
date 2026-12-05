@@ -44,7 +44,7 @@
           <label>WiFi 密码<input name="wifiPass" type="password" autocomplete="new-password" placeholder="留空或 *** 表示不修改"></label>
           <label>Beszel Bridge 地址<input name="bridgeUrl" type="url" required placeholder="http://192.168.1.1:8092/v1/snapshot"></label>
           <label>管理密码<input name="webPassword" type="password" maxlength="64" autocomplete="new-password" placeholder="留空保留当前密码"></label>
-          <p class="hint">网页和固件更新使用 admin 和管理密码。配网热点沿用设备原始密码。</p>
+          <p class="hint">管理页和固件更新当前开放访问，仅限可信局域网。配网热点为开放热点。</p>
         </fieldset>
 
         <fieldset>
@@ -88,7 +88,7 @@
         <label class="file-button">导入设置备份<input id="import" type="file" accept=".json,application/json"></label>
         <a href="/update">固件与文件系统更新</a>
       </div>
-      <p class="warning">文件系统更新会清除设备设置。请先导出备份；刷写时先固件，后文件系统，两者必须来自同一次构建。</p>
+      <p class="warning">请先刷固件并等待重启，再刷同一次构建的文件系统。设备会从 EEPROM 自动恢复 Wi-Fi 与设置；仍建议先导出备份。</p>
     </section>
   </main>
   <footer>SmallTV-Ultra · ESP8266 · 240×240 · 单屏固件</footer>
