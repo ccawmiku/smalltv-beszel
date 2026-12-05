@@ -17,4 +17,6 @@ namespace RestartLog {
     // 在 loop() 中调用：周期性把本轮已运行时长写回，供下次重启时读取。
     void tick(uint32_t uptimeSec);
     const Entry& current();
+    // 诊断：日志写盘是否失败（文件系统未挂载或空间不足时会为 true）。
+    bool writeFailed();
 }

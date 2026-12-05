@@ -90,6 +90,7 @@ static void handleState() {
     doc["boot_count"] = boot.bootCount;
     doc["last_uptime_s"] = boot.lastUptimeSec;
     doc["min_uptime_s"] = boot.minUptimeSec == 0xFFFFFFFF ? 0 : boot.minUptimeSec;
+    doc["restart_log_ok"] = !RestartLog::writeFailed();
     doc["bridge_http"] = mainLastBridgeHttp();
     doc["bridge_valid"] = snapshot->valid;
     doc["bridge_fresh"] = snapshot->fresh;

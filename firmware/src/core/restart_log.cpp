@@ -8,10 +8,13 @@ constexpr const char* LOG_PATH = "/restart.log";
 constexpr uint32_t SUSPICIOUS_UPTIME_SEC = 120;  // 低于此值的存活视为可疑
 RestartLog::Entry s_entry;
 bool s_loaded = false;
+bool s_mounted = false;
+bool s_writeFailed = false;
 
 // 每次启动写一行，保留最近 6 行，避免反复读写磨损闪存。
-void recordBoot(uint16_t bootCount, uint32_t lastUptimeSec, uint8_t reason, const char* info,
+bool recordBoot(uint16_t bootCount, uint32_t lastUptimeSec, uint8_t reason, const char* info,
                 uint32_t minUptimeSec) {
+    if (!s_mounted) return false;
     String history;
     if (LittleFS.exists(LOG_PATH)) {
         File existing = LittleFS.open(LOG_PATH, "r");
@@ -39,10 +42,13 @@ void recordBoot(uint16_t bootCount, uint32_t lastUptimeSec, uint8_t reason, cons
     history += line;
 
     File file = LittleFS.open(LOG_PATH, "w");
-    if (file) {
-        file.print(history);
-        file.close();
+    if (!file) {
+        s_writeFailed = true;
+        return false;
     }
+    file.print(history);
+    file.close();
+    return true;
 }
 
 // 从历史行里恢复上次启动信息与最短存活时长。
@@ -74,9 +80,9 @@ void RestartLog::begin() {
     uint16_t bootCount = 0;
     uint32_t lastUptimeSec = 0;
     uint32_t minUptimeSec = 0xFFFFFFFF;
-    // 必须自己确保文件系统已挂载：本函数在 Storage::begin() 之前调用，
-    // 否则写日志会静默失败。
-    LittleFS.begin();
+    // 挂载文件系统。begin() 可能在 Storage::begin() 之前被调用，
+    // 因此这里自己确保挂载，并把结果记下来供诊断读取。
+    s_mounted = LittleFS.begin() || LittleFS.exists("/") || LittleFS.open("/", "r");
     parseHistory(bootCount, lastUptimeSec, minUptimeSec);
     if (minUptimeSec == 0xFFFFFFFF) minUptimeSec = 0;
 
@@ -95,6 +101,10 @@ void RestartLog::begin() {
 
     // 把本次启动记入历史（此时 lastUptime 仍是上一次的值）
     recordBoot(s_entry.bootCount, lastUptimeSec, s_entry.reason, s_entry.info, minUptimeSec);
+}
+
+bool RestartLog::writeFailed() {
+    return s_writeFailed;
 }
 
 const RestartLog::Entry& RestartLog::current() {
