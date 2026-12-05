@@ -74,6 +74,9 @@ void RestartLog::begin() {
     uint16_t bootCount = 0;
     uint32_t lastUptimeSec = 0;
     uint32_t minUptimeSec = 0xFFFFFFFF;
+    // 必须自己确保文件系统已挂载：本函数在 Storage::begin() 之前调用，
+    // 否则写日志会静默失败。
+    LittleFS.begin();
     parseHistory(bootCount, lastUptimeSec, minUptimeSec);
     if (minUptimeSec == 0xFFFFFFFF) minUptimeSec = 0;
 

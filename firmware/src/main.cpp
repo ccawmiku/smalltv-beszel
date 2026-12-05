@@ -159,9 +159,9 @@ void setup() {
     Display::drawSplash("booting");
     delay(300);
 
-    RestartLog::begin();
-
+    // 先挂载文件系统，重启审计与设置读取都依赖它
     Storage::begin();
+    RestartLog::begin();
     g_settings = Storage::load();
     updateBrightness();
     Display::setInvert(g_settings.invertDisplay);
