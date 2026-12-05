@@ -178,27 +178,32 @@ void loop() {
 
     const uint32_t now = millis();
 
+    // Wi-Fi 看门狗：弱网抖动时只做温和重连，绝不关闭射频。
+    // 关闭射频会中断已建立的 HTTP/mDNS 连接，并被用户感知为"断网重连"。
+    // 只有连续多次失败后才升级为重连，射频参数只在 setup 里设置一次。
     static uint32_t lastWifiCheck = 0;
-    static uint32_t wifiRetrySince = 0;
+    static uint32_t wifiDownSince = 0;
+    static uint8_t wifiFailCount = 0;
     if (!g_apMode && now - lastWifiCheck >= 10000) {
         lastWifiCheck = now;
-        if (!mainWifiConnected()) {
-            if (wifiRetrySince == 0) {
-                wifiRetrySince = now;
-            } else if (now - wifiRetrySince >= 30000) {
-                WiFi.persistent(false);
-                WiFi.disconnect(true);
-                WiFi.mode(WIFI_OFF);
-                delay(100);
-                WiFi.mode(WIFI_STA);
-                WiFi.setSleepMode(WIFI_NONE_SLEEP);
-                WiFi.setAutoReconnect(true);
-                WiFi.hostname(MDNS_HOSTNAME);
-                WiFi.begin(g_settings.wifiSSID.c_str(), g_settings.wifiPass.c_str());
-                wifiRetrySince = now;
-            }
+        if (mainWifiConnected()) {
+            wifiDownSince = 0;
+            wifiFailCount = 0;
         } else {
-            wifiRetrySince = 0;
+            if (wifiDownSince == 0) wifiDownSince = now;
+            // 持续掉线 60 秒才介入，避免短暂抖动触发重连
+            if (now - wifiDownSince >= 60000) {
+                ++wifiFailCount;
+                // 先温和重连；连续 3 次仍失败才做一次完整重连
+                if (wifiFailCount < 3) {
+                    WiFi.reconnect();
+                } else {
+                    wifiFailCount = 0;
+                    WiFi.disconnect(false);
+                    WiFi.begin(g_settings.wifiSSID.c_str(), g_settings.wifiPass.c_str());
+                }
+                wifiDownSince = now;
+            }
         }
     }
 

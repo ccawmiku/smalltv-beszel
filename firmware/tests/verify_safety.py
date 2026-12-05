@@ -52,5 +52,11 @@ assert 'EEPROM_BYTES = 4096' in storage
 main = read('main.cpp')
 assert 'WiFi.softAP(mainSetupApSsid());' in main
 assert 'WiFi.softAP(mainSetupApSsid(), mainDevicePassword());' not in main
+# 主循环不得关闭射频：WIFI_OFF 会中断 HTTP/mDNS 并被感知为"断网重连"
+loop_body = main.split('void loop()', 1)[1]
+assert 'WIFI_OFF' not in loop_body, 'loop() must not power down the radio'
+assert 'WiFi.reconnect()' in loop_body, 'loop() should use a gentle reconnect'
+# 复位原因必须上报，便于定位异常重启
+assert 'reset_reason' in web
 
 print('security/redraw guards: passed')
