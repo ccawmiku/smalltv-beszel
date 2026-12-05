@@ -37,7 +37,9 @@ namespace Lamps {
     }
 
     inline uint8_t cpu(uint8_t status, int percent, uint8_t beatIndex) {
-        if (status != Green) return status;
+        // 掉线（Red）表示"没有数据"，显示灰色；仅保留 pending/warn 的黄色提示。
+        if (status == Red) return Gray;
+        if (status != Green) return status == Yellow ? Yellow : Gray;
         if (percent < 0 || percent > 100) return Gray;
         if (percent <= 15) return Green;
         const bool lit = percent <= 40 ? beatIndex < 2 : beatIndex % 2 == 0;

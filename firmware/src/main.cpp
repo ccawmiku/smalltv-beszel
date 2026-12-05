@@ -109,7 +109,7 @@ static void startApMode() {
     Display::drawSetupMode(mainSetupApSsid(), WiFi.softAPIP().toString().c_str());
 }
 
-static void fetchBeszel() {
+static bool fetchBeszel() {
     g_refreshRequested = false;
     g_lastRefreshMs = millis();
 
@@ -129,6 +129,7 @@ static void fetchBeszel() {
         g_snapshot = next;
         Serial.printf("[beszel] failed http=%d err=%s\n", mainLastBridgeHttp(), g_snapshot.error);
     }
+    return ok;
 }
 
 static void drawSingleScreen() {
@@ -207,9 +208,21 @@ void loop() {
         }
     }
 
+    // 定期重新固定射频参数：休眠/省电策略会让网页与取数出现数秒级延迟。
+    static uint32_t lastRadioFix = 0;
+    if (!g_apMode && mainWifiConnected() && now - lastRadioFix >= 30000) {
+        lastRadioFix = now;
+        WiFi.setSleepMode(WIFI_NONE_SLEEP);
+    }
+
+    // 取数失败时退避，避免频繁阻塞主循环拖垮 Wi-Fi 与网页响应。
+    static uint8_t fetchFails = 0;
+    const uint32_t fetchInterval = (uint32_t)g_settings.refreshSec * 1000UL
+        * (fetchFails >= 3 ? 4 : (fetchFails >= 1 ? 2 : 1));
     if (!g_apMode && mainWifiConnected()
-        && (g_refreshRequested || now - g_lastRefreshMs >= (uint32_t)g_settings.refreshSec * 1000UL)) {
-        fetchBeszel();
+        && (g_refreshRequested || now - g_lastRefreshMs >= fetchInterval)) {
+        const bool ok = fetchBeszel();
+        fetchFails = ok ? 0 : (fetchFails >= 6 ? 6 : fetchFails + 1);
     }
 
     static uint32_t lastNtpRetry = 0;

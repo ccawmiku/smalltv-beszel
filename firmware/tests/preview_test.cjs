@@ -82,7 +82,7 @@ sandbox.snapshot = {
 
 run('renderState(snapshot)');
 assert.equal(elements.get('#clock-label').textContent, '23:59');
-assert.deepEqual(lampColors(93), [red, green, yellow], 'CPU runs left to right');
+assert.deepEqual(lampColors(93), [gray, green, yellow], 'offline CPU is gray, not red');
 assert.deepEqual(lampsAt(93).map(({x}) => x), [51, 133, 214], 'lamps use the full row width');
 assert.deepEqual(lampColors(156), [gray, green, gray], 'NET never borrows the CPU status color');
 assert.deepEqual(lampColors(181), [yellow, yellow, green, red], 'each probe fills one square');
@@ -178,7 +178,7 @@ async function verifySettingsAndRotation() {
   assert.deepEqual(colorValues(), [9, 8, 7, 6, 5], 'load each independent selection');
   painted.length = 0;
   run('drawPreview(snapshot)');
-  assert.deepEqual(lampColors(93), [palette[9], palette[7]]);
+  assert.deepEqual(lampColors(93), [palette[9], palette[6]], 'offline CPU uses the unknown/gray color');
   assert.deepEqual(lampColors(156), [palette[5], palette[6]], 'dim and unknown use separate colors');
   assert.deepEqual(lampColors(181), [palette[9], palette[8], palette[7], palette[6]], 'PING uses configured colors');
 
@@ -191,7 +191,7 @@ async function verifySettingsAndRotation() {
   assert.deepEqual(payload.statusColors, [5, 9, 8, 7, 5], 'save five integer indices, allowing repeated colors');
   painted.length = 0;
   run('drawPreview(snapshot)');
-  assert.deepEqual(lampColors(93), [palette[5], palette[8]], 'saved colors immediately affect the preview');
+  assert.deepEqual(lampColors(93), [palette[5], palette[7]], 'saved colors immediately affect the preview');
 
   for (const sec of [1, 3, 5, 10]) {
     run(`applySettings({ rotateSec: ${sec} })`);

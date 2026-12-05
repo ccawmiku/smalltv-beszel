@@ -103,7 +103,9 @@ function level(value, fallback = GRAY) {
 }
 
 function cpuLevel(status, percent, beat) {
-  if (status !== GREEN) return status;
+  // 掉线（红）表示"没有数据"，显示灰色；仅保留 pending/warn 的黄色提示。
+  if (status === RED) return GRAY;
+  if (status !== GREEN) return status === YELLOW ? YELLOW : GRAY;
   if (!Number.isFinite(percent) || percent < 0 || percent > 100) return GRAY;
   if (percent <= 15) return GREEN;
   const lit = percent <= 40 ? beat < 2 : beat % 2 === 0;
