@@ -119,8 +119,17 @@ static bool fetchBeszel() {
     const bool ok = Beszel::fetch(g_settings.bridgeUrl, next);
     if (ok) {
         Beszel::applyDeviceOrder(next, g_settings.deviceOrder);
-        g_snapshot = next;
-        Serial.printf("[beszel] ok hosts=%u http=%d\n", g_snapshot.deviceCount, mainLastBridgeHttp());
+        // 内容没变就不更新 fetchedAtMs，避免无意义的重绘和白框重置。
+        // Beszel 实际每 15–45 秒才刷新一次，短间隔轮询大多拿到重复数据。
+        const bool same = g_snapshot.valid && Beszel::sameContent(g_snapshot, next);
+        if (same) {
+            g_snapshot.fresh = next.fresh;
+            g_snapshot.bridgeTs = next.bridgeTs;
+        } else {
+            g_snapshot = next;
+        }
+        Serial.printf("[beszel] ok hosts=%u http=%d %s\n", g_snapshot.deviceCount,
+                      mainLastBridgeHttp(), same ? "unchanged" : "updated");
     } else if (g_snapshot.valid) {
         g_snapshot.fresh = false;
         strncpy(g_snapshot.error, next.error, sizeof(g_snapshot.error) - 1);

@@ -154,9 +154,9 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
         return false;
     }
 
-    // VT323-86 has a large glyph cache. Release it before allocating the HTTP
-    // and JSON buffers; the next minute redraw reloads it from LittleFS.
-    Display::releaseFont();
+    // VT323-86 的字体缓存约 103 KB，卸载后下次整点重绘要重新从 LittleFS 读入。
+    // 只有在堆确实吃紧时才卸载，避免每次拉取都做一次大块读写。
+    if (ESP.getFreeHeap() < 24000) Display::releaseFont();
 
     WiFiClient client;
     HTTPClient http;
@@ -273,6 +273,33 @@ void Beszel::applyDeviceOrder(BeszelSnapshot& snapshot, const String& order) {
         if (!used[i]) sorted[count++] = snapshot.devices[i];
     }
     for (uint8_t i = 0; i < snapshot.deviceCount; ++i) snapshot.devices[i] = sorted[i];
+}
+
+bool Beszel::sameContent(const BeszelSnapshot& a, const BeszelSnapshot& b) {
+    if (!a.valid || !b.valid) return false;
+    if (a.deviceCount != b.deviceCount || a.icmpCount != b.icmpCount || a.tcpCount != b.tcpCount) {
+        return false;
+    }
+    if (a.totalDevices != b.totalDevices || a.onlineDevices != b.onlineDevices
+        || a.warnDevices != b.warnDevices || a.offlineDevices != b.offlineDevices) {
+        return false;
+    }
+    for (uint8_t i = 0; i < a.deviceCount; ++i) {
+        const BeszelDeviceSquare& x = a.devices[i];
+        const BeszelDeviceSquare& y = b.devices[i];
+        if (strcmp(x.id, y.id) != 0 || x.status != y.status || x.load != y.load
+            || x.ram != y.ram || x.cpu != y.cpu || x.loadPct != y.loadPct
+            || x.ramPct != y.ramPct || x.ramTotalMb != y.ramTotalMb || x.netBPS != y.netBPS) {
+            return false;
+        }
+    }
+    for (uint8_t i = 0; i < a.icmpCount; ++i) {
+        if (a.icmp[i].level != b.icmp[i].level) return false;
+    }
+    for (uint8_t i = 0; i < a.tcpCount; ++i) {
+        if (a.tcp[i].level != b.tcp[i].level) return false;
+    }
+    return true;
 }
 
 int Beszel::lastHttpStatus() {
