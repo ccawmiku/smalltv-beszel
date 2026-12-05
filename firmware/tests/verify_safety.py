@@ -40,8 +40,9 @@ assert 'MAX_BRIDGE_BYTES = 8192' in beszel
 assert 'bridge size rejected' in beszel
 # RAM 读数需要总量，缺失时退回百分比
 assert 'ramTotalMb' in beszel
-# 字体缓存约 103 KB，只在堆吃紧时卸载；每轮轮询都卸载会拖慢整点重绘
-assert 'if (ESP.getFreeHeap() < 24000) Display::releaseFont();' in beszel
+# 字体缓存必须在 HTTP/JSON 分配前无条件释放：这是防复位的必要步骤，不是性能浪费
+assert 'Display::releaseFont();' in beszel
+assert 'getFreeHeap() < 24000' not in beszel
 # 数据未变化时不应重置 fetchedAtMs，否则会触发无意义的重绘
 main_source = (FIRMWARE / 'main.cpp').read_text(encoding='utf-8')
 assert 'Beszel::sameContent(' in main_source

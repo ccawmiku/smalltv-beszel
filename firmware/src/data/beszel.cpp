@@ -154,9 +154,10 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
         return false;
     }
 
-    // VT323-86 的字体缓存约 103 KB，卸载后下次整点重绘要重新从 LittleFS 读入。
-    // 只有在堆确实吃紧时才卸载，避免每次拉取都做一次大块读写。
-    if (ESP.getFreeHeap() < 24000) Display::releaseFont();
+    // VT323-86 的字体缓存很大（源文件 103 KB）。必须在分配 HTTP 和 JSON
+    // 缓冲之前释放，否则首次拉取就会因内存不足复位。
+    // 下次整点重绘会从 LittleFS 重新加载。
+    Display::releaseFont();
 
     WiFiClient client;
     HTTPClient http;
