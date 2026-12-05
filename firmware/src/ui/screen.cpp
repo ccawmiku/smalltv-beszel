@@ -44,6 +44,9 @@ DevicePreference s_lastPreferences[10]{};
 uint8_t s_lastPreferenceCount = 0;
 uint8_t s_cpuPainted[BESZEL_MAX_DEVICES];
 uint8_t s_netPainted[BESZEL_MAX_DEVICES];
+uint8_t s_loadPainted[BESZEL_MAX_DEVICES];
+uint8_t s_ramPainted[BESZEL_MAX_DEVICES];
+uint8_t s_probePainted[BESZEL_MAX_NETWORK_ITEMS];
 uint8_t s_history[BESZEL_MAX_DEVICES][HISTORY_POINTS];
 uint16_t s_historySamples = 0;
 uint16_t s_historyCursor = 0;
@@ -168,6 +171,33 @@ void paintAnimated(const BeszelSnapshot& snapshot, uint8_t beat, bool force) {
         if (force || net != s_netPainted[i]) {
             paintLamp(i, snapshot.deviceCount, Lamps::NetY, net);
             s_netPainted[i] = net;
+        }
+    }
+}
+
+// 只重画数值变化的 LOAD/RAM/PING 灯，避免整块清屏闪烁。
+void paintChangedLamps(const BeszelSnapshot& snapshot) {
+    for (int i = 0; i < snapshot.deviceCount; ++i) {
+        const BeszelDeviceSquare& device = snapshot.devices[i];
+        const bool online = device.status == Lamps::Green;
+        const uint8_t load = online ? device.load : static_cast<uint8_t>(Lamps::Gray);
+        if (load != s_loadPainted[i]) {
+            paintLamp(i, snapshot.deviceCount, Lamps::LoadY, load);
+            s_loadPainted[i] = load;
+        }
+        const uint8_t ram = online ? device.ram : static_cast<uint8_t>(Lamps::Gray);
+        if (ram != s_ramPainted[i]) {
+            paintLamp(i, snapshot.deviceCount, Lamps::RamY, ram);
+            s_ramPainted[i] = ram;
+        }
+    }
+    const int probeCount = snapshot.icmpCount + snapshot.tcpCount;
+    for (int i = 0; i < probeCount; ++i) {
+        const BeszelNetworkPoint& probe = i < snapshot.icmpCount
+            ? snapshot.icmp[i] : snapshot.tcp[i - snapshot.icmpCount];
+        if (i < BESZEL_MAX_NETWORK_ITEMS && probe.level != s_probePainted[i]) {
+            paintLamp(i, probeCount, Lamps::probeY(i, probeCount), probe.level);
+            s_probePainted[i] = probe.level;
         }
     }
 }
@@ -367,6 +397,17 @@ void paintDeviceGroups(const Settings& settings, const BeszelSnapshot& snapshot,
     }
 
     paintAnimated(snapshot, beat, true);
+    // 整块重绘后同步缓存，避免下一帧误判为"已画过"
+    for (int i = 0; i < snapshot.deviceCount; ++i) {
+        const BeszelDeviceSquare& device = snapshot.devices[i];
+        const bool online = device.status == Lamps::Green;
+        s_loadPainted[i] = online ? device.load : static_cast<uint8_t>(Lamps::Gray);
+        s_ramPainted[i] = online ? device.ram : static_cast<uint8_t>(Lamps::Gray);
+    }
+    for (int i = 0; i < probeCount && i < BESZEL_MAX_NETWORK_ITEMS; ++i) {
+        s_probePainted[i] = i < snapshot.icmpCount ? snapshot.icmp[i].level
+            : snapshot.tcp[i - snapshot.icmpCount].level;
+    }
     const int metric = selectedMetricIndex(snapshot, nowMs);
     const int selected = selectedDeviceIndex(snapshot, nowMs);
     if (probeCount <= 8) paintHistory(snapshot, selected);
@@ -389,6 +430,12 @@ void paintFooter(bool fresh, bool wifiConnected) {
 void Screen::draw(const Settings& settings, const BeszelSnapshot& snapshot,
                   uint32_t nowMs, bool wifiConnected) {
     Display::clear();
+    // 整屏重绘：让缓存失效，保证 paintChangedLamps 首帧会补画所有灯
+    memset(s_cpuPainted, 0xFF, sizeof(s_cpuPainted));
+    memset(s_netPainted, 0xFF, sizeof(s_netPainted));
+    memset(s_loadPainted, 0xFF, sizeof(s_loadPainted));
+    memset(s_ramPainted, 0xFF, sizeof(s_ramPainted));
+    memset(s_probePainted, 0xFF, sizeof(s_probePainted));
     paintLabelsAndRules();
     timeval utc{};
     gettimeofday(&utc, nullptr);
@@ -425,13 +472,15 @@ void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
     const int highlight = selectedIndicatorIndex(snapshot, nowMs);
     const bool historySampleChanged = s_lastHistorySampleMs != previousHistorySample;
     const uint8_t beat = animationBeat(utc, valid, nowMs);
-    const bool structuralChange = snapshot.fetchedAtMs != s_lastSnapshotStamp
-        || snapshot.deviceCount != s_lastDeviceCount
+    // 只有布局真正变化（设备数/探测数/偏好）才整块重绘；
+    // 普通数据刷新只更新变化的灯，避免整块清屏造成闪屏。
+    const bool structuralChange = snapshot.deviceCount != s_lastDeviceCount
         || snapshot.icmpCount + snapshot.tcpCount != s_lastProbeCount || preferencesChanged;
     if (structuralChange) {
         paintDeviceGroups(settings, snapshot, beat, nowMs);
     } else if (!s_characterShown && !allDevicesSteadyGreen(snapshot)) {
         paintAnimated(snapshot, beat, false);
+        paintChangedLamps(snapshot);
         if (highlight != s_lastHighlightIndex) {
             if (s_lastHighlightIndex >= 0) {
                 const int previousMetric = s_lastHighlightIndex / static_cast<int>(snapshot.deviceCount);
@@ -446,6 +495,7 @@ void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
             paintHistory(snapshot, selectedDeviceIndex(snapshot, nowMs));
         }
     }
+    s_lastSnapshotStamp = snapshot.fetchedAtMs;
 
     const bool fresh = snapshot.valid && snapshot.fresh && wifiConnected;
     if (fresh != s_lastFresh || wifiConnected != s_lastWifi) paintFooter(fresh, wifiConnected);
