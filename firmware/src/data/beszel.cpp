@@ -161,9 +161,9 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
     WiFiClient client;
     HTTPClient http;
     // 短超时：长阻塞会让 Wi-Fi 协议栈得不到服务，链路掉线后页面也跟着卡死。
-    http.setTimeout(2000);
+    http.setTimeout(1200);
     http.setReuse(false);
-    client.setTimeout(2000);
+    client.setTimeout(1200);
     if (!http.begin(client, url)) {
         copyTruncated(out.error, sizeof(out.error), "bad bridge url");
         return false;
@@ -193,11 +193,12 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
 
     WiFiClient& stream = http.getStream();
     size_t received = 0;
-    const uint32_t deadline = millis() + 2500;
+    const uint32_t deadline = millis() + 1200;
     while (received < (size_t)contentLength && millis() < deadline) {
         const int available = stream.available();
         if (available <= 0) {
             // 让出 CPU 并喂看门狗，避免长时间阻塞触发 WDT 复位
+            ESP.wdtFeed();
             yield();
             delay(1);
             continue;

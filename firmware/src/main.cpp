@@ -225,7 +225,9 @@ void loop() {
         * (fetchFails >= 3 ? 4 : (fetchFails >= 1 ? 2 : 1));
     if (!g_apMode && mainWifiConnected()
         && (g_refreshRequested || now - g_lastRefreshMs >= fetchInterval)) {
+        ESP.wdtFeed();
         const bool ok = fetchBeszel();
+        ESP.wdtFeed();
         fetchFails = ok ? 0 : (fetchFails >= 6 ? 6 : fetchFails + 1);
     }
 
