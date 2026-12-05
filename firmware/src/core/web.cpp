@@ -355,6 +355,7 @@ static bool serveStatic(const String& uri) {
     const char* type = path.endsWith(".js") ? "application/javascript"
                      : path.endsWith(".css") ? "text/css"
                      : path.endsWith(".ttf") ? "font/ttf"
+                     : path.endsWith(".png") ? "image/png"
                      : "text/html; charset=utf-8";
     server.sendHeader("Cache-Control", "no-cache");
     server.streamFile(file, type);
