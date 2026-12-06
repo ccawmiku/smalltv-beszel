@@ -463,6 +463,9 @@ function applySettings(data) {
     if (form.elements[field]) form.elements[field].value = data[field] ?? '';
   }
   form.elements.invertDisplay.checked = Boolean(data.invertDisplay);
+  form.elements.wolEnabled.checked = Boolean(data.wolEnabled);
+  form.elements.pingHost.value = data.pingHost ?? '192.168.1.1';
+  form.elements.wolMacs.value = data.wolMacs ?? '';
   form.elements.nightEnabled.checked = Boolean(data.nightEnabled);
   form.elements.nightStart.value = formatTimeInput(data.nightStart ?? 1380);
   form.elements.nightEnd.value = formatTimeInput(data.nightEnd ?? 420);
@@ -509,6 +512,9 @@ form.addEventListener('submit', async (event) => {
     brightness: Number(form.elements.brightness.value),
     tzMinutes: Number(form.elements.tzMinutes.value),
     invertDisplay: form.elements.invertDisplay.checked,
+    wolEnabled: form.elements.wolEnabled.checked,
+    pingHost: form.elements.pingHost.value.trim() || '192.168.1.1',
+    wolMacs: form.elements.wolMacs.value.trim(),
     nightEnabled: form.elements.nightEnabled.checked,
     nightStart: parseTimeInput(form.elements.nightStart.value),
     nightEnd: parseTimeInput(form.elements.nightEnd.value),

@@ -12,6 +12,7 @@
 #include "beszel.h"
 #include "screen.h"
 #include "restart_log.h"
+#include "netwatch.h"
 
 static Settings g_settings;
 static BeszelSnapshot g_snapshot;
@@ -44,6 +45,7 @@ void mainTriggerRefresh() { g_refreshRequested = true; }
 void mainSettingsChanged() {
     g_settingsDirty = true;
     g_refreshRequested = true;
+    Netwatch::configure(g_settings);
     Beszel::applyDeviceOrder(g_snapshot, g_settings.deviceOrder);
     g_snapshot.fetchedAtMs = millis();
 }
@@ -177,6 +179,7 @@ void setup() {
         updateBrightness();
     }
 
+    Netwatch::configure(g_settings);
     Web::begin(g_settings);
 
     if (!g_apMode) {
@@ -242,6 +245,8 @@ void loop() {
         ESP.wdtFeed();
         fetchFails = ok ? 0 : (fetchFails >= 6 ? 6 : fetchFails + 1);
     }
+
+    if (!g_apMode) Netwatch::tick(now, mainWifiConnected());
 
     static uint32_t lastNtpRetry = 0;
     if (!g_apMode && time(nullptr) <= LocalClock::MIN_EPOCH && now - lastNtpRetry >= 10000) {

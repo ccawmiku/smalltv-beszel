@@ -28,6 +28,11 @@ struct Settings {
     bool showTemperature = true;
     uint8_t rotateSec = 5;      // 高亮轮换间隔：1/3/5/10 秒
     uint8_t statusColors[5] = {0, 1, 2, 3, 4};  // 状态颜色对应的调色板索引（0–9）
+
+    // 路由器离线自动唤醒
+    bool wolEnabled = false;
+    String pingHost = DEFAULT_PING_HOST;
+    String wolMacs = DEFAULT_WOL_MACS;
 };
 
 namespace Storage {

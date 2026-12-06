@@ -67,6 +67,8 @@ void Storage::normalize(Settings& s) {
     if (s.bridgeUrl.length() > 160) s.bridgeUrl.remove(160);
     if (s.deviceOrder.length() > 160) s.deviceOrder = "";
     if (!validRotateSec(s.rotateSec)) s.rotateSec = Settings{}.rotateSec;
+    if (s.pingHost.length() > 39 || s.pingHost.isEmpty()) s.pingHost = DEFAULT_PING_HOST;
+    if (s.wolMacs.isEmpty() || s.wolMacs.length() > 79) s.wolMacs = DEFAULT_WOL_MACS;
     for (size_t i = 0; i < sizeof(s.statusColors); ++i) {
         if (s.statusColors[i] > 9) s.statusColors[i] = static_cast<uint8_t>(i);
     }
@@ -159,6 +161,9 @@ Settings Storage::load() {
     s.showTemperature = doc["show_temperature"] | true;
     applyRotateSec(doc["rotate_sec"], s);
     applyStatusColors(doc["status_colors"], s);
+    s.wolEnabled = doc["wol_enabled"] | false;
+    s.pingHost = doc["ping_host"] | DEFAULT_PING_HOST;
+    s.wolMacs = doc["wol_macs"] | DEFAULT_WOL_MACS;
     Storage::normalize(s);
     return s;
 }
@@ -187,6 +192,9 @@ void Storage::encode(JsonDocument& doc, const Settings& s) {
     doc["invert_display"] = s.invertDisplay;
     doc["show_temperature"] = s.showTemperature;
     doc["rotate_sec"] = s.rotateSec;
+    doc["wol_enabled"] = s.wolEnabled;
+    doc["ping_host"] = s.pingHost;
+    doc["wol_macs"] = s.wolMacs;
     JsonArray statusColors = doc["status_colors"].to<JsonArray>();
     for (uint8_t color : s.statusColors) statusColors.add(color);
 }

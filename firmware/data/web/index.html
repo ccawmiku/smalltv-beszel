@@ -73,6 +73,17 @@
         </fieldset>
 
         <fieldset>
+          <legend>路由器离线自动唤醒</legend>
+          <p class="hint">开启后若探测地址持续不通，会自动发送 Wake-on-LAN 魔术包。同一网段才有效。</p>
+          <div class="checks">
+            <label><input name="wolEnabled" type="checkbox"> 启用自动唤醒</label>
+          </div>
+          <label>探测地址<input name="pingHost" type="text" placeholder="192.168.1.1"></label>
+          <label>唤醒 MAC（可填多个，用逗号分隔）<input name="wolMacs" type="text" placeholder="AA:BB:CC:DD:EE:FF"></label>
+          <p class="hint">默认已预填路由器当前 MAC 与网卡硬件永久 MAC：这台机器的 MAC 被改过，关机后固件可能按任意一个匹配，所以两个都发。</p>
+        </fieldset>
+
+        <fieldset>
           <legend>状态灯颜色</legend>
           <p class="hint">每种状态可单独选择颜色；低亮用于闪烁的暗相和无流量指示。</p>
           <label>正常<select name="statusColor0"></select></label>

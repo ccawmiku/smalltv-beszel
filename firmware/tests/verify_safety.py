@@ -79,4 +79,18 @@ restart_log = (FIRMWARE / 'core/restart_log.cpp').read_text(encoding='utf-8')
 assert '/restart.log' in restart_log
 assert 'RestartLog::tick' in main_source and 'RestartLog::begin' in main_source
 
+# 路由器离线自动唤醒：时序常量与提示文案必须存在
+netwatch = (FIRMWARE / 'core/netwatch.cpp').read_text(encoding='utf-8')
+for token in ('OFFLINE_DETECT_MS = 30000', 'COUNTDOWN_MS = 30000',
+              'WAIT_MS = 300000', 'RESEND_MS = 15000', 'MAX_CYCLES = 2',
+              'RT FAILED', 'WAITING %lus'):
+    assert token in netwatch, token
+assert 'Netwatch::tick(now, mainWifiConnected());' in main_source
+assert 'Netwatch::configure(g_settings);' in main_source
+assert 'wolEnabled' in web and 'wolMacs' in web
+# 默认同时预填当前 MAC 与硬件永久 MAC，规避 MAC 被改导致的唤醒失败
+config = (FIRMWARE / 'core/config.h').read_text(encoding='utf-8')
+assert '50:D2:F5:AA:BB:C0' in config and '4C:36:4E:45:F8:17' in config
+assert 'paintWakeLabel();' in screen
+
 print('security/redraw guards: passed')

@@ -6,6 +6,7 @@
 #include "theme.h"
 #include "character_asset.h"
 #include "clock_glyphs.h"
+#include "netwatch.h"
 #include <sys/time.h>
 
 namespace {
@@ -22,9 +23,15 @@ constexpr int CLOCK_RULE_Y = 72;
 constexpr int PROBE_RULE_Y = 178;
 constexpr int VALUE_Y = 210;
 constexpr int VALUE_H = 22;
+// 左下角读数最多占到 116，右侧留给离线唤醒提示。
+constexpr int VALUE_W = 116;
+constexpr int WAKE_LEFT = 118;
+constexpr int WAKE_RIGHT = 234;
 constexpr int HIDDEN_DIGIT = -2;
 uint8_t s_statusColors[] = {0, 1, 2, 3, 4};
 char s_lastValue[28]{};
+char s_lastWake[20]{};
+uint16_t s_lastWakeColor = 0;
 
 tm s_lastClock{};
 bool s_lastTimeValid = false;
@@ -259,9 +266,31 @@ void eraseHighlight(const BeszelSnapshot& snapshot, int selected, int metric) {
     tft.fillRect(x + size + 1, y - 2, 1, size + 4, Theme::BG);
 }
 
+// 右下角离线唤醒提示：倒计时 / WOL 等待 / 失败。
+void paintWakeLabel() {
+    const char* text = Netwatch::label();
+    if (!text) {
+        if (s_lastWake[0]) {
+            tft.fillRect(WAKE_LEFT, VALUE_Y, SCREEN_W - WAKE_LEFT, VALUE_H, Theme::BG);
+            s_lastWake[0] = 0;
+        }
+        return;
+    }
+    const uint16_t color = Netwatch::color();
+    if (strcmp(s_lastWake, text) == 0 && color == s_lastWakeColor) return;
+    strlcpy(s_lastWake, text, sizeof(s_lastWake));
+    s_lastWakeColor = color;
+    tft.fillRect(WAKE_LEFT, VALUE_Y, SCREEN_W - WAKE_LEFT, VALUE_H, Theme::BG);
+    Display::useFont("Silkscreen-12");
+    tft.setTextDatum(MR_DATUM);
+    tft.setTextColor(color, Theme::BG);
+    tft.drawString(text, WAKE_RIGHT, VALUE_Y + VALUE_H / 2);
+    tft.setTextDatum(TL_DATUM);
+}
+
 void paintSelectedValue(const BeszelSnapshot& snapshot, int selected, int metric) {
     if (selected < 0 || selected >= snapshot.deviceCount || metric < 0 || metric > 3) {
-        if (s_lastValue[0]) tft.fillRect(6, VALUE_Y, SCREEN_W - 6, VALUE_H, Theme::BG);
+        if (s_lastValue[0]) tft.fillRect(6, VALUE_Y, VALUE_W - 6, VALUE_H, Theme::BG);
         s_lastValue[0] = 0;
         return;
     }
@@ -290,7 +319,7 @@ void paintSelectedValue(const BeszelSnapshot& snapshot, int selected, int metric
     }
     if (strcmp(s_lastValue, value) == 0) return;
     strlcpy(s_lastValue, value, sizeof(s_lastValue));
-    tft.fillRect(6, VALUE_Y, SCREEN_W - 6, VALUE_H, Theme::BG);
+    tft.fillRect(6, VALUE_Y, VALUE_W - 6, VALUE_H, Theme::BG);
     Display::useFont("Silkscreen-12");
     tft.setTextDatum(ML_DATUM);
     tft.setTextColor(Theme::INK, Theme::BG);
@@ -318,6 +347,7 @@ void clearBelowClock() {
 
 void paintCharacter() {
     clearBelowClock();
+    s_lastWake[0] = 0;
     // The image is in flash; yield between independent SPI transfers.
     constexpr int CHUNK_ROWS = 8;
     const int x = (SCREEN_W - CHARACTER_W) / 2;
@@ -353,7 +383,7 @@ void paintDeviceGroups(const Settings& settings, const BeszelSnapshot& snapshot,
                      PROBE_RULE_Y - CLOCK_RULE_Y - 1, Theme::BG);
         tft.fillRect(Lamps::BankLeft, PROBE_RULE_Y + 1, Lamps::BankWidth,
                      Lamps::FooterY - PROBE_RULE_Y - 1, Theme::BG);
-        tft.fillRect(6, VALUE_Y, SCREEN_W - 6, VALUE_H, Theme::BG);
+        tft.fillRect(6, VALUE_Y, VALUE_W - 6, VALUE_H, Theme::BG);
     }
     paintDeviceTags(settings, snapshot);
     paintAnimated(snapshot, beat, true);
@@ -386,6 +416,8 @@ void Screen::draw(const Settings& settings, const BeszelSnapshot& snapshot,
     paintClock(valid, local, true);
     paintDeviceGroups(settings, snapshot, animationBeat(utc, valid, nowMs),
                       selectedIndicatorIndex(settings, snapshot, nowMs), allDevicesSteadyGreen(snapshot));
+    s_lastWake[0] = 0;
+    paintWakeLabel();
     paintFooter(snapshot.valid && snapshot.fresh && wifiConnected, wifiConnected);
 }
 
@@ -427,6 +459,8 @@ void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
         }
         s_lastHighlightIndex = highlight;
     }
+
+    paintWakeLabel();
 
     const bool fresh = snapshot.valid && snapshot.fresh && wifiConnected;
     if (fresh != s_lastFresh || wifiConnected != s_lastWifi) paintFooter(fresh, wifiConnected);

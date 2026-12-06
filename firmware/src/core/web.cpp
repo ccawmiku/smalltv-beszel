@@ -5,6 +5,7 @@
 #include "runtime.h"
 #include "display.h"
 #include "restart_log.h"
+#include "netwatch.h"
 #include <ESP8266HTTPUpdateServer.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266WiFi.h>
@@ -65,6 +66,9 @@ static void settingsDoc(JsonDocument& doc, const Settings& s, bool masked) {
     doc["invertDisplay"] = s.invertDisplay;
     doc["showTemperature"] = s.showTemperature;
     doc["rotateSec"] = s.rotateSec;
+    doc["wolEnabled"] = s.wolEnabled;
+    doc["pingHost"] = s.pingHost;
+    doc["wolMacs"] = s.wolMacs;
     JsonArray statusColors = doc["statusColors"].to<JsonArray>();
     for (uint8_t color : s.statusColors) statusColors.add(color);
 }
@@ -91,6 +95,9 @@ static void handleState() {
     doc["last_uptime_s"] = boot.lastUptimeSec;
     doc["min_uptime_s"] = boot.minUptimeSec == 0xFFFFFFFF ? 0 : boot.minUptimeSec;
     doc["restart_log_ok"] = !RestartLog::writeFailed();
+    doc["wol_enabled"] = pSettings->wolEnabled;
+    doc["wol_state"] = static_cast<uint32_t>(Netwatch::state());
+    doc["wol_sent"] = Netwatch::sentPackets();
     doc["bridge_http"] = mainLastBridgeHttp();
     doc["bridge_valid"] = snapshot->valid;
     doc["bridge_fresh"] = snapshot->fresh;
@@ -261,6 +268,9 @@ static void handlePostSettings() {
         sendError(400, "状态颜色必须包含 5 个 0–9 的整数");
         return;
     }
+    if (doc["wolEnabled"].is<bool>()) updated.wolEnabled = doc["wolEnabled"].as<bool>();
+    applyString(doc, "pingHost", updated.pingHost, false);
+    applyString(doc, "wolMacs", updated.wolMacs, false);
     Storage::normalize(updated);
     if (updated.nightEnabled && updated.nightStart == updated.nightEnd) {
         sendError(400, "夜间模式的开始时间和结束时间需要不同");
