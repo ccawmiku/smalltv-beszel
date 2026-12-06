@@ -12,6 +12,7 @@
 #include "beszel.h"
 #include "screen.h"
 #include "restart_log.h"
+#include "reset_trace.h"
 
 static Settings g_settings;
 static BeszelSnapshot g_snapshot;
@@ -113,6 +114,7 @@ static void startApMode() {
 }
 
 static bool fetchBeszel() {
+    ResetTrace::mark(ResetTrace::Stage::Fetch);
     g_refreshRequested = false;
     g_lastRefreshMs = millis();
 
@@ -150,6 +152,7 @@ static void drawSingleScreen() {
 }
 
 void setup() {
+    ResetTrace::begin();
     Serial.begin(115200);
     Serial.println(F("\n=== SmallTV Beszel v" FW_VERSION " ==="));
 
@@ -159,6 +162,7 @@ void setup() {
     Display::drawSplash("booting");
     delay(300);
 
+    ResetTrace::mark(ResetTrace::Stage::Storage);
     RestartLog::begin();
 
     Storage::begin();
@@ -166,10 +170,12 @@ void setup() {
     updateBrightness();
     Display::setInvert(g_settings.invertDisplay);
 
+    ResetTrace::mark(ResetTrace::Stage::Wifi);
     Display::drawSplash("connecting wifi");
     if (!tryConnect()) {
         startApMode();
     } else {
+        ResetTrace::mark(ResetTrace::Stage::Time);
         MDNS.begin(MDNS_HOSTNAME);
         Display::drawSplash("syncing time");
         configTime(0, 0, "ntp.aliyun.com", "ntp.tencent.com", "pool.ntp.org");
@@ -177,14 +183,17 @@ void setup() {
         updateBrightness();
     }
 
+    ResetTrace::mark(ResetTrace::Stage::Web);
     Web::begin(g_settings);
 
     if (!g_apMode) {
         Display::drawSplash("fetching beszel");
         fetchBeszel();
+        ResetTrace::mark(ResetTrace::Stage::Draw);
         updateBrightness();
         drawSingleScreen();
     }
+    ResetTrace::mark(ResetTrace::Stage::Running);
 }
 
 void loop() {
@@ -239,6 +248,7 @@ void loop() {
         && (g_refreshRequested || now - g_lastRefreshMs >= fetchInterval)) {
         ESP.wdtFeed();
         const bool ok = fetchBeszel();
+        ResetTrace::mark(ResetTrace::Stage::Running);
         ESP.wdtFeed();
         fetchFails = ok ? 0 : (fetchFails >= 6 ? 6 : fetchFails + 1);
     }

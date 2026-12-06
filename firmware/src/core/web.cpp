@@ -5,9 +5,11 @@
 #include "runtime.h"
 #include "display.h"
 #include "restart_log.h"
+#include "reset_trace.h"
 #include <ESP8266HTTPUpdateServer.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266WiFi.h>
+#include <Updater.h>
 #include <time.h>
 #include <sys/time.h>
 
@@ -88,6 +90,8 @@ static void handleState() {
     doc["reset_info"] = ESP.getResetReason();
     doc["exception_cause"] = reset.exccause;
     doc["exception_epc"] = reset.epc1;
+    doc["last_reset_stage"] = ResetTrace::previousStage();
+    doc["last_reset_stage_ms"] = ResetTrace::previousMillis();
     // 跨重启审计：启动次数、上轮存活时长、历史最短存活，用于定位周期性重启。
     const RestartLog::Entry& boot = RestartLog::current();
     doc["boot_count"] = boot.bootCount;
@@ -287,6 +291,7 @@ static void handlePostSettings() {
     sendJson(reply);
     if (restart) {
         delay(300);
+        ResetTrace::mark(ResetTrace::Stage::SettingsRestart);
         ESP.restart();
     }
 }
@@ -344,6 +349,7 @@ static void handleImport() {
     reply["restart"] = true;
     sendJson(reply);
     delay(300);
+    ResetTrace::mark(ResetTrace::Stage::ImportRestart);
     ESP.restart();
 }
 
@@ -354,6 +360,7 @@ static void handleReboot() {
     reply["restart"] = true;
     sendJson(reply);
     delay(300);
+    ResetTrace::mark(ResetTrace::Stage::ManualRestart);
     ESP.restart();
 }
 
@@ -402,6 +409,9 @@ void Web::begin(Settings& settings) {
         server.send_P(200, "text/html; charset=utf-8", RECOVERY_PAGE);
     });
     updater.setup(&server, "/update");
+    Update.onEnd([] {
+        if (!Update.hasError()) ResetTrace::mark(ResetTrace::Stage::OtaRestart);
+    });
     // ESP8266HTTPUpdateServer writes via Update.write(); its progress callback is
     // not guaranteed to fire. Keep OTA UI independent from upload timing.
 

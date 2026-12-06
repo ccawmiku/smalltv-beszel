@@ -76,6 +76,13 @@ assert 'doc["reset_reason"] = reset.reason;' in web
 assert 'doc["reset_info"] = ESP.getResetReason();' in web
 assert 'doc["exception_cause"] = reset.exccause;' in web
 assert 'doc["exception_epc"] = reset.epc1;' in web
+assert 'doc["last_reset_stage"] = ResetTrace::previousStage();' in web
+assert 'ResetTrace::begin();' in main
+trace = read('core/reset_trace.cpp')
+assert 'rtcUserMemoryWrite' in trace and 'LittleFS' not in trace
+assert 'constexpr uint32_t OFFSET = 124;' in trace
+for origin in ('SettingsRestart', 'ImportRestart', 'ManualRestart', 'OtaRestart'):
+    assert f'ResetTrace::mark(ResetTrace::Stage::{origin});' in web
 # 跨重启审计：记录启动次数与上轮存活时长，偶发重启后可远程追溯
 assert 'boot_count' in web and 'last_uptime_s' in web
 restart_log = (FIRMWARE / 'core/restart_log.cpp').read_text(encoding='utf-8')
