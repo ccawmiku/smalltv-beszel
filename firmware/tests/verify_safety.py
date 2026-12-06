@@ -89,7 +89,10 @@ for origin in ('SettingsRestart', 'ImportRestart', 'ManualRestart', 'OtaRestart'
 # 跨重启审计：记录启动次数与上轮存活时长，偶发重启后可远程追溯
 assert 'boot_count' in web and 'last_uptime_s' in web
 restart_log = (FIRMWARE / 'core/restart_log.cpp').read_text(encoding='utf-8')
-assert '/restart.log' in restart_log
+assert 'LittleFS' not in restart_log
+assert 'rtcUserMemoryWrite' in restart_log and 'rtcUserMemoryRead' in restart_log
+assert 'constexpr uint32_t FIRST_WORD = 32;' in restart_log
+assert 'save(0);' in restart_log
 assert 'RestartLog::tick' in main_source and 'RestartLog::begin' in main_source
 
 print('security/redraw guards: passed')

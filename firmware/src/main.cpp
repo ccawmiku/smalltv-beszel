@@ -153,6 +153,7 @@ static void drawSingleScreen() {
 
 void setup() {
     ResetTrace::begin();
+    RestartLog::begin();
     Serial.begin(115200);
     Serial.println(F("\n=== SmallTV Beszel v" FW_VERSION " ==="));
 
@@ -163,8 +164,6 @@ void setup() {
     delay(300);
 
     ResetTrace::mark(ResetTrace::Stage::Storage);
-    RestartLog::begin();
-
     Storage::begin();
     g_settings = Storage::load();
     updateBrightness();
@@ -272,7 +271,7 @@ void loop() {
         if (!g_apMode) Screen::tick(g_settings, g_snapshot, tickTime, mainWifiConnected());
     }
 
-    RestartLog::tick(millis() / 1000UL);
+    RestartLog::tick(millis());
 
     delay(10);
 }

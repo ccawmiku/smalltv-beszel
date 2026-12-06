@@ -97,7 +97,8 @@ static void handleState() {
     const RestartLog::Entry& boot = RestartLog::current();
     doc["boot_count"] = boot.bootCount;
     doc["last_uptime_s"] = boot.lastUptimeSec;
-    doc["min_uptime_s"] = boot.minUptimeSec == 0xFFFFFFFF ? 0 : boot.minUptimeSec;
+    doc["min_uptime_s"] = boot.minUptimeSec;
+    doc["restart_log_ok"] = boot.ok;
     doc["bridge_http"] = mainLastBridgeHttp();
     doc["bridge_valid"] = snapshot->valid;
     doc["bridge_fresh"] = snapshot->fresh;
@@ -293,6 +294,7 @@ static void handlePostSettings() {
     if (restart) {
         delay(300);
         ResetTrace::mark(ResetTrace::Stage::SettingsRestart);
+        RestartLog::save(millis());
         ESP.restart();
     }
 }
@@ -351,6 +353,7 @@ static void handleImport() {
     sendJson(reply);
     delay(300);
     ResetTrace::mark(ResetTrace::Stage::ImportRestart);
+    RestartLog::save(millis());
     ESP.restart();
 }
 
@@ -362,6 +365,7 @@ static void handleReboot() {
     sendJson(reply);
     delay(300);
     ResetTrace::mark(ResetTrace::Stage::ManualRestart);
+    RestartLog::save(millis());
     ESP.restart();
 }
 
@@ -411,7 +415,10 @@ void Web::begin(Settings& settings) {
     });
     updater.setup(&server, "/update");
     Update.onEnd([] {
-        if (!Update.hasError()) ResetTrace::mark(ResetTrace::Stage::OtaRestart);
+        if (!Update.hasError()) {
+            ResetTrace::mark(ResetTrace::Stage::OtaRestart);
+            RestartLog::save(millis());
+        }
     });
     // ESP8266HTTPUpdateServer writes via Update.write(); its progress callback is
     // not guaranteed to fire. Keep OTA UI independent from upload timing.

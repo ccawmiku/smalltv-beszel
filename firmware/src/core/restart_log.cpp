@@ -1,111 +1,89 @@
 #include "restart_log.h"
-#include <LittleFS.h>
+#include "reset_trace.h"
 #include <user_interface.h>
-#include <stdio.h>
 
 namespace {
-constexpr const char* LOG_PATH = "/restart.log";
-constexpr uint32_t SUSPICIOUS_UPTIME_SEC = 120;  // 低于此值的存活视为可疑
-RestartLog::Entry s_entry;
-bool s_loaded = false;
+// RTC words 0–31 are reserved for OTA eboot, and 124–127 hold ResetTrace.
+constexpr uint32_t FIRST_WORD = 32;
+constexpr uint32_t MAGIC = 0x53545602;
 
-// 每次启动写一行，保留最近 6 行，避免反复读写磨损闪存。
-void recordBoot(uint16_t bootCount, uint32_t lastUptimeSec, uint8_t reason, const char* info,
-                uint32_t minUptimeSec) {
-    String history;
-    if (LittleFS.exists(LOG_PATH)) {
-        File existing = LittleFS.open(LOG_PATH, "r");
-        if (existing) {
-            history = existing.readString();
-            existing.close();
-        }
-    }
-    // 只保留最后 5 行旧记录，加上本次共 6 行
-    int lines = 0;
-    int cut = history.length();
-    for (int i = static_cast<int>(history.length()) - 1; i >= 0; --i) {
-        if (history[i] == '\n' && ++lines == 5) {
-            cut = i + 1;
-            break;
-        }
-    }
-    if (cut > 0 && cut <= static_cast<int>(history.length())) history.remove(0, cut);
+struct Record {
+    uint32_t magic;
+    uint32_t sequence;
+    uint32_t bootCount;
+    uint32_t uptimeSec;
+    uint32_t minUptimeSec;
+    uint32_t checksum;
+};
+constexpr uint32_t RECORD_WORDS = sizeof(Record) / sizeof(uint32_t);
+static_assert(FIRST_WORD + 2 * RECORD_WORDS <= 124, "restart log must fit beside reset trace");
 
-    char line[96];
-    snprintf(line, sizeof(line), "boot=%u up=%lus min=%lus r=%u %s\n",
-             static_cast<unsigned>(bootCount), static_cast<unsigned long>(lastUptimeSec),
-             static_cast<unsigned long>(minUptimeSec == 0xFFFFFFFF ? 0 : minUptimeSec),
-             static_cast<unsigned>(reason), info ? info : "");
-    history += line;
+RestartLog::Entry entry;
+uint32_t sequence = 0;
+uint32_t lastSaveMs = 0;
+uint64_t elapsedMs = 0;
 
-    File file = LittleFS.open(LOG_PATH, "w");
-    if (file) {
-        file.print(history);
-        file.close();
-    }
+uint32_t checksum(const Record& record) {
+    const uint32_t values[] = {record.magic, record.sequence, record.bootCount,
+                               record.uptimeSec, record.minUptimeSec};
+    uint32_t hash = 2166136261U;
+    for (const uint32_t value : values) hash = (hash ^ value) * 16777619U;
+    return hash;
 }
 
-// 从历史行里恢复上次启动信息与最短存活时长。
-void parseHistory(uint16_t& bootCount, uint32_t& lastUptimeSec, uint32_t& minUptimeSec) {
-    if (!LittleFS.exists(LOG_PATH)) return;
-    File file = LittleFS.open(LOG_PATH, "r");
-    if (!file) return;
-    while (file.available()) {
-        const String line = file.readStringUntil('\n');
-        unsigned boot = 0;
-        unsigned long up = 0;
-        unsigned long minUp = 0;
-        unsigned reason = 0;
-        if (sscanf(line.c_str(), "boot=%u up=%lul min=%lul r=%u", &boot, &up, &minUp, &reason) >= 3) {
-            bootCount = static_cast<uint16_t>(boot);
-            lastUptimeSec = static_cast<uint32_t>(up);
-            if (minUp && minUp < minUptimeSec) minUptimeSec = static_cast<uint32_t>(minUp);
-        }
-    }
-    file.close();
-    if (minUptimeSec == 0xFFFFFFFF) minUptimeSec = 0;
+bool read(uint32_t slot, Record& record) {
+    return ESP.rtcUserMemoryRead(FIRST_WORD + slot * RECORD_WORDS,
+                                 reinterpret_cast<uint32_t*>(&record), sizeof(record))
+        && record.magic == MAGIC && record.checksum == checksum(record);
 }
 }  // namespace
 
 void RestartLog::begin() {
-    if (s_loaded) return;
-    s_loaded = true;
-
-    uint16_t bootCount = 0;
-    uint32_t lastUptimeSec = 0;
-    uint32_t minUptimeSec = 0xFFFFFFFF;
-    parseHistory(bootCount, lastUptimeSec, minUptimeSec);
-    if (minUptimeSec == 0xFFFFFFFF) minUptimeSec = 0;
-
-    // 上一次运行不足阈值时，把它计入"最短存活"，便于识别周期性重启
-    if (lastUptimeSec > 0 && lastUptimeSec < SUSPICIOUS_UPTIME_SEC
-        && (minUptimeSec == 0 || lastUptimeSec < minUptimeSec)) {
-        minUptimeSec = lastUptimeSec;
+    Record records[2]{};
+    const bool first = read(0, records[0]);
+    const bool second = read(1, records[1]);
+    if (ESP.getResetInfoPtr()->reason != REASON_DEFAULT_RST && (first || second)) {
+        const Record& record = second && (!first ||
+            static_cast<int32_t>(records[1].sequence - records[0].sequence) > 0)
+            ? records[1] : records[0];
+        sequence = record.sequence;
+        entry.bootCount = record.bootCount;
+        entry.lastUptimeSec = record.uptimeSec;
+        // A startup breadcrumb can be newer than the first loop checkpoint.
+        if (record.uptimeSec < 60) {
+            entry.lastUptimeSec = max(record.uptimeSec, ResetTrace::previousMillis() / 1000U);
+        }
+        entry.minUptimeSec = record.minUptimeSec;
+        if (entry.lastUptimeSec && (!entry.minUptimeSec || entry.lastUptimeSec < entry.minUptimeSec)) {
+            entry.minUptimeSec = entry.lastUptimeSec;
+        }
+    } else {
+        uint32_t empty = 0;
+        ESP.rtcUserMemoryWrite(FIRST_WORD, &empty, sizeof(empty));
+        ESP.rtcUserMemoryWrite(FIRST_WORD + RECORD_WORDS, &empty, sizeof(empty));
     }
 
-    s_entry.bootCount = static_cast<uint16_t>(bootCount + 1);
-    s_entry.lastUptimeSec = lastUptimeSec;
-    s_entry.reason = static_cast<uint8_t>(ESP.getResetInfoPtr()->reason);
-    const String reasonText = ESP.getResetReason();
-    strlcpy(s_entry.info, reasonText.c_str(), sizeof(s_entry.info));
-    s_entry.minUptimeSec = minUptimeSec;
+    ++entry.bootCount;
+    // Zero the current boot's uptime even if it resets before the first tick.
+    save(0);
+}
 
-    // 把本次启动记入历史（此时 lastUptime 仍是上一次的值）
-    recordBoot(s_entry.bootCount, lastUptimeSec, s_entry.reason, s_entry.info, minUptimeSec);
+void RestartLog::save(uint32_t nowMs) {
+    elapsedMs += static_cast<uint32_t>(nowMs - lastSaveMs);
+    lastSaveMs = nowMs;
+    Record record{MAGIC, sequence + 1, entry.bootCount,
+                  static_cast<uint32_t>(elapsedMs / 1000U), entry.minUptimeSec, 0};
+    record.checksum = checksum(record);
+    const uint32_t offset = FIRST_WORD + (record.sequence & 1U) * RECORD_WORDS;
+    entry.ok = ESP.rtcUserMemoryWrite(offset, reinterpret_cast<uint32_t*>(&record), sizeof(record));
+    if (entry.ok) sequence = record.sequence;
+}
+
+void RestartLog::tick(uint32_t nowMs) {
+    const uint32_t interval = elapsedMs < 60000U ? 1000U : 5000U;
+    if (nowMs - lastSaveMs >= interval) save(nowMs);
 }
 
 const RestartLog::Entry& RestartLog::current() {
-    return s_entry;
-}
-
-void RestartLog::tick(uint32_t uptimeSec) {
-    if (!s_loaded) return;
-    // 每 5 分钟落盘一次本轮存活时长，掉电或复位后仍能知道上轮跑了多久。
-    static uint32_t lastWriteSec = 0;
-    if (uptimeSec < 60 || uptimeSec - lastWriteSec < 300) return;
-    lastWriteSec = uptimeSec;
-
-    const uint32_t minUptime = (s_entry.minUptimeSec == 0 || s_entry.minUptimeSec == 0xFFFFFFFF)
-        ? 0 : s_entry.minUptimeSec;
-    recordBoot(s_entry.bootCount, uptimeSec, s_entry.reason, s_entry.info, minUptime);
+    return entry;
 }
