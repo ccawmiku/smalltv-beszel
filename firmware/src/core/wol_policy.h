@@ -57,7 +57,9 @@ public:
         if (phase_ == Phase::Countdown && elapsed(now) < CountdownMs) {
             return (CountdownMs - elapsed(now) + 999U) / 1000U;
         }
-        if (phase_ == Phase::Waiting) return (WaitMs - elapsed(now) % WaitMs + 999U) / 1000U;
+        if (phase_ == Phase::Waiting && elapsed(now) < 2 * WaitMs) {
+            return (WaitMs - elapsed(now) % WaitMs + 999U) / 1000U;
+        }
         return 0;
     }
 

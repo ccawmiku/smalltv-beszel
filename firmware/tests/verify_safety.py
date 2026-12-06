@@ -102,6 +102,7 @@ for api, persisted in (('wolEnabled', 'wol_enabled'), ('pingHost', 'ping_host'),
     assert f'doc["{persisted}"]' in web.split('static void handleImport()', 1)[1]
 netwatch = read('core/netwatch.cpp')
 assert netwatch.index('if (!enabled) return;') < netwatch.index('online = probe();')
+assert 'policy =' not in netwatch.split('void Netwatch::tick(', 1)[1].split('const char* Netwatch::state', 1)[0]
 assert 'uint8_t packet[102];' in netwatch and 'WOL_PORT = 9;' in netwatch
 assert 'constexpr int WAKE_Y = SCREEN_H - 8;' in screen
 

@@ -33,6 +33,16 @@ static void verifyWakePolicy() {
     assert(!recovered.update(OfflineMs + CountdownMs, false));
     assert(!recovered.update(OfflineMs + CountdownMs + ZeroMs, true));
     assert(recovered.phase() == Phase::Online);
+
+    Policy reconnect;
+    reconnect.update(start, false);
+    reconnect.update(countdown, false);
+    reconnect.update(zero, false);
+    assert(reconnect.update(first, false));
+    // The transport may miss a probe or send slot during Wi-Fi reassociation.
+    assert(reconnect.update(first + WaitMs + 5500U, false));
+    assert(!reconnect.update(first + WaitMs + 5600U, false));
+    assert(!reconnect.update(first + 2 * WaitMs, false) && reconnect.phase() == Phase::Failed);
 }
 
 int main() {

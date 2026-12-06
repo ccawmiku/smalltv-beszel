@@ -117,8 +117,8 @@ void Netwatch::configure(const Settings& settings) {
 void Netwatch::tick(bool wifiConnected) {
     if (!enabled) return;
     if (!wifiConnected) {
+        // Recheck the target after reassociation without resetting this round.
         haveProbe = false;
-        policy = Wol::Policy{};
         return;
     }
     const uint32_t now = millis();
