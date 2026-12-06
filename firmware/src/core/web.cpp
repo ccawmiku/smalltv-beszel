@@ -83,8 +83,11 @@ static void handleState() {
     doc["wifi_recoveries"] = mainWifiRecoveries();
     doc["heap"] = ESP.getFreeHeap();
     doc["maxblk"] = ESP.getMaxFreeBlockSize();
-    doc["reset_reason"] = static_cast<uint32_t>(ESP.getResetInfoPtr()->reason);
+    const auto& reset = *ESP.getResetInfoPtr();
+    doc["reset_reason"] = reset.reason;
     doc["reset_info"] = ESP.getResetReason();
+    doc["exception_cause"] = reset.exccause;
+    doc["exception_epc"] = reset.epc1;
     // 跨重启审计：启动次数、上轮存活时长、历史最短存活，用于定位周期性重启。
     const RestartLog::Entry& boot = RestartLog::current();
     doc["boot_count"] = boot.bootCount;

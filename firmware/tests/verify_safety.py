@@ -72,7 +72,10 @@ loop_body = main.split('void loop()', 1)[1]
 assert 'WIFI_OFF' not in loop_body, 'loop() must not power down the radio'
 assert 'WiFi.reconnect()' in loop_body, 'loop() should use a gentle reconnect'
 # 复位原因必须上报，便于定位异常重启
-assert 'reset_reason' in web
+assert 'doc["reset_reason"] = reset.reason;' in web
+assert 'doc["reset_info"] = ESP.getResetReason();' in web
+assert 'doc["exception_cause"] = reset.exccause;' in web
+assert 'doc["exception_epc"] = reset.epc1;' in web
 # 跨重启审计：记录启动次数与上轮存活时长，偶发重启后可远程追溯
 assert 'boot_count' in web and 'last_uptime_s' in web
 restart_log = (FIRMWARE / 'core/restart_log.cpp').read_text(encoding='utf-8')
