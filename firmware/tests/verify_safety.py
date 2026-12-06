@@ -76,7 +76,9 @@ assert 'reset_reason' in web
 # 跨重启审计：记录启动次数与上轮存活时长，偶发重启后可远程追溯
 assert 'boot_count' in web and 'last_uptime_s' in web
 restart_log = (FIRMWARE / 'core/restart_log.cpp').read_text(encoding='utf-8')
-assert '/restart.log' in restart_log
+# 审计只能写 RTC 内存：写 LittleFS 会磨损文件系统并导致运行数小时后崩溃
+assert 'LittleFS' not in restart_log
+assert 'rtcUserMemoryWrite' in restart_log
 assert 'RestartLog::tick' in main_source and 'RestartLog::begin' in main_source
 
 # 路由器离线自动唤醒：时序常量与提示文案必须存在

@@ -9,6 +9,7 @@
 #include <ESP8266HTTPUpdateServer.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266WiFi.h>
+#include <user_interface.h>
 #include <time.h>
 #include <sys/time.h>
 
@@ -87,8 +88,12 @@ static void handleState() {
     doc["wifi_recoveries"] = mainWifiRecoveries();
     doc["heap"] = ESP.getFreeHeap();
     doc["maxblk"] = ESP.getMaxFreeBlockSize();
-    doc["reset_reason"] = static_cast<uint32_t>(ESP.getResetInfoPtr()->reason);
+    const rst_info* reset = ESP.getResetInfoPtr();
+    doc["reset_reason"] = static_cast<uint32_t>(reset->reason);
     doc["reset_info"] = ESP.getResetReason();
+    // 异常复位时 exccause/epc 能直接指出崩溃类型与地址
+    doc["exception_cause"] = static_cast<uint32_t>(reset->exccause);
+    doc["exception_epc"] = static_cast<uint32_t>(reset->epc1);
     // 跨重启审计：启动次数、上轮存活时长、历史最短存活，用于定位周期性重启。
     const RestartLog::Entry& boot = RestartLog::current();
     doc["boot_count"] = boot.bootCount;
