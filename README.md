@@ -10,6 +10,24 @@
 
 设置会同时备份到 ESP8266 EEPROM；使用支持配置保留的新固件完成一次启动后，更新 LittleFS 会自动恢复 Wi-Fi、Bridge、设备排序和管理设置。首次升级时必须先刷固件、等设备重启完成，再刷同一次构建的 LittleFS。旧 glimmer 备份仍需手动重新配置。导出备份包含 Wi-Fi 和管理密码，请按私密文件保管。
 
+## 离线自动唤醒与复位诊断
+
+管理页的自动唤醒默认关闭。开启后，小电视每约 5 秒测试目标 IPv4 地址的 80/22 端口。持续不通 30 秒后，屏幕右下角显示 30 秒倒计时；归零时再确认一次，仍不通就通过 UDP 9 向受限广播和本机子网广播发送魔术包。等待期间每 15 秒重发，两轮各 5 分钟后停止发送。任一探测端口恢复连通时会取消提示并重新待命。
+
+路由器断电时，小电视仍需连着可用的 Wi-Fi，广播域也必须允许魔术包到达目标网卡。需要在目标硬件上开启 WoL。目标使用改写的 MAC 时，可以把当前与硬件永久 MAC 同时填写。
+
+| 管理 API `/api/settings` | 备份与本地配置 | 默认值 |
+| --- | --- | --- |
+| `wolEnabled` | `wol_enabled` | `false` |
+| `pingHost` | `ping_host` | `192.168.1.1` |
+| `wolMacs` | `wol_macs` | `50:D2:F5:AA:BB:C0, 4C:36:4E:45:F8:17` |
+
+配置 schema 仍为 `smalltv-beszel/1`。旧备份缺少这些字段时使用默认值。`/api/state` 的 `wol_state`、`wol_sent` 和 `wol_label` 分别给出当前阶段、开机后成功提交给 UDP 栈的广播数和屏幕提示。
+
+复位诊断通过同一接口提供 `reset_reason`、`reset_info`、`exception_cause`、`exception_epc`、`last_reset_stage` 和 `last_reset_stage_ms`。RTC 审计提供 `boot_count`、`last_uptime_s`、`min_uptime_s` 和 `restart_log_ok`，定时检查点只写 RTC 用户内存。突然复位时记录的是最后一个检查点，完全断电后历史可能清零。
+
+升级前导出设置并保存上一版镜像。刷写时先上传固件，确认设备重新联网，再上传对应 LittleFS。若新版异常，先回刷上一版固件。已更换网页资源时，在固件恢复联网后再回刷配套 LittleFS；需要时用备份恢复设置。
+
 ## Beszel Bridge
 
 Go Bridge 通过 Beszel/PocketBase 登录并在内存中缓存快照。设备只保存 Bridge 地址。使用专用 Beszel `readonly` 账号，并向它共享需要显示的设备和网络监控。保持 Bridge 仅供可信局域网访问。

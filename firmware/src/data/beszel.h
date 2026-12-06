@@ -45,6 +45,7 @@ struct BeszelSnapshot {
 };
 
 namespace Beszel {
+    // Pass a fresh snapshot. The caller retains the last good snapshot on failure.
     bool fetch(const String& url, BeszelSnapshot& out);
     void applyDeviceOrder(BeszelSnapshot& snapshot, const String& order);
     // 比较真正影响显示的字段，忽略 timestamps，避免重复数据触发重绘。

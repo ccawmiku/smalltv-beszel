@@ -1,96 +1,89 @@
 #include "restart_log.h"
+#include "reset_trace.h"
 #include <user_interface.h>
 
 namespace {
-constexpr uint32_t RTC_OFFSET = 0;
-constexpr uint32_t MAGIC = 0x5354564BUL;  // "STVK"
-constexpr uint32_t SUSPICIOUS_UPTIME_SEC = 120;
+// RTC words 0–31 are reserved for OTA eboot, and 124–127 hold ResetTrace.
+constexpr uint32_t FIRST_WORD = 32;
+constexpr uint32_t MAGIC = 0x53545602;
 
-struct RtcRecord {
+struct Record {
     uint32_t magic;
+    uint32_t sequence;
     uint32_t bootCount;
-    uint32_t lastUptimeSec;
+    uint32_t uptimeSec;
     uint32_t minUptimeSec;
-    uint32_t reason;
     uint32_t checksum;
 };
+constexpr uint32_t RECORD_WORDS = sizeof(Record) / sizeof(uint32_t);
+static_assert(FIRST_WORD + 2 * RECORD_WORDS <= 124, "restart log must fit beside reset trace");
 
-RestartLog::Entry s_entry;
-bool s_loaded = false;
-bool s_writeFailed = false;
-uint32_t s_lastTickSec = 0;
+RestartLog::Entry entry;
+uint32_t sequence = 0;
+uint32_t lastSaveMs = 0;
+uint64_t elapsedMs = 0;
 
-uint32_t checksumOf(const RtcRecord& record) {
-    return record.magic ^ record.bootCount ^ (record.lastUptimeSec * 31UL)
-        ^ (record.minUptimeSec * 131UL) ^ (record.reason * 8191UL);
+uint32_t checksum(const Record& record) {
+    const uint32_t values[] = {record.magic, record.sequence, record.bootCount,
+                               record.uptimeSec, record.minUptimeSec};
+    uint32_t hash = 2166136261U;
+    for (const uint32_t value : values) hash = (hash ^ value) * 16777619U;
+    return hash;
 }
 
-bool readRecord(RtcRecord& record) {
-    if (!ESP.rtcUserMemoryRead(RTC_OFFSET, reinterpret_cast<uint32_t*>(&record), sizeof(record))) {
-        return false;
-    }
-    if (record.magic != MAGIC) return false;
-    return checksumOf(record) == record.checksum;
-}
-
-bool writeRecord(RtcRecord& record) {
-    record.magic = MAGIC;
-    record.checksum = checksumOf(record);
-    return ESP.rtcUserMemoryWrite(RTC_OFFSET, reinterpret_cast<uint32_t*>(&record), sizeof(record));
+bool read(uint32_t slot, Record& record) {
+    return ESP.rtcUserMemoryRead(FIRST_WORD + slot * RECORD_WORDS,
+                                 reinterpret_cast<uint32_t*>(&record), sizeof(record))
+        && record.magic == MAGIC && record.checksum == checksum(record);
 }
 }  // namespace
 
 void RestartLog::begin() {
-    if (s_loaded) return;
-    s_loaded = true;
-
-    RtcRecord previous{};
-    const bool havePrevious = readRecord(previous);
-
-    uint32_t bootCount = havePrevious ? previous.bootCount : 0;
-    const uint32_t lastUptimeSec = havePrevious ? previous.lastUptimeSec : 0;
-    uint32_t minUptimeSec = havePrevious ? previous.minUptimeSec : 0xFFFFFFFF;
-    if (minUptimeSec == 0xFFFFFFFF) minUptimeSec = 0;
-
-    if (lastUptimeSec > 0 && lastUptimeSec < SUSPICIOUS_UPTIME_SEC
-        && (minUptimeSec == 0 || lastUptimeSec < minUptimeSec)) {
-        minUptimeSec = lastUptimeSec;
+    Record records[2]{};
+    const bool first = read(0, records[0]);
+    const bool second = read(1, records[1]);
+    if (ESP.getResetInfoPtr()->reason != REASON_DEFAULT_RST && (first || second)) {
+        const Record& record = second && (!first ||
+            static_cast<int32_t>(records[1].sequence - records[0].sequence) > 0)
+            ? records[1] : records[0];
+        sequence = record.sequence;
+        entry.bootCount = record.bootCount;
+        entry.lastUptimeSec = record.uptimeSec;
+        // A startup breadcrumb can be newer than the first loop checkpoint.
+        if (record.uptimeSec < 60) {
+            entry.lastUptimeSec = max(record.uptimeSec, ResetTrace::previousMillis() / 1000U);
+        }
+        entry.minUptimeSec = record.minUptimeSec;
+        if (entry.lastUptimeSec && (!entry.minUptimeSec || entry.lastUptimeSec < entry.minUptimeSec)) {
+            entry.minUptimeSec = entry.lastUptimeSec;
+        }
+    } else {
+        uint32_t empty = 0;
+        ESP.rtcUserMemoryWrite(FIRST_WORD, &empty, sizeof(empty));
+        ESP.rtcUserMemoryWrite(FIRST_WORD + RECORD_WORDS, &empty, sizeof(empty));
     }
 
-    s_entry.bootCount = static_cast<uint16_t>(bootCount + 1);
-    s_entry.lastUptimeSec = static_cast<uint16_t>(lastUptimeSec > 65535 ? 65535 : lastUptimeSec);
-    s_entry.reason = static_cast<uint8_t>(ESP.getResetInfoPtr()->reason);
-    const String reasonText = ESP.getResetReason();
-    strlcpy(s_entry.info, reasonText.c_str(), sizeof(s_entry.info));
-    s_entry.minUptimeSec = minUptimeSec;
+    ++entry.bootCount;
+    // Zero the current boot's uptime even if it resets before the first tick.
+    save(0);
+}
 
-    RtcRecord record{};
-    record.bootCount = bootCount + 1;
-    record.lastUptimeSec = lastUptimeSec;
-    record.minUptimeSec = minUptimeSec;
-    record.reason = s_entry.reason;
-    s_writeFailed = !writeRecord(record);
+void RestartLog::save(uint32_t nowMs) {
+    elapsedMs += static_cast<uint32_t>(nowMs - lastSaveMs);
+    lastSaveMs = nowMs;
+    Record record{MAGIC, sequence + 1, entry.bootCount,
+                  static_cast<uint32_t>(elapsedMs / 1000U), entry.minUptimeSec, 0};
+    record.checksum = checksum(record);
+    const uint32_t offset = FIRST_WORD + (record.sequence & 1U) * RECORD_WORDS;
+    entry.ok = ESP.rtcUserMemoryWrite(offset, reinterpret_cast<uint32_t*>(&record), sizeof(record));
+    if (entry.ok) sequence = record.sequence;
+}
+
+void RestartLog::tick(uint32_t nowMs) {
+    const uint32_t interval = elapsedMs < 60000U ? 1000U : 5000U;
+    if (nowMs - lastSaveMs >= interval) save(nowMs);
 }
 
 const RestartLog::Entry& RestartLog::current() {
-    return s_entry;
-}
-
-void RestartLog::tick(uint32_t uptimeSec) {
-    if (!s_loaded) return;
-    // 每 30 秒把本轮存活时长写回 RTC（纯内存操作，不磨损闪存）。
-    // 这样即使设备突然复位，下次启动也能知道上一轮跑了多久。
-    if (uptimeSec < 10 || uptimeSec - s_lastTickSec < 30) return;
-    s_lastTickSec = uptimeSec;
-
-    RtcRecord record{};
-    record.bootCount = s_entry.bootCount;
-    record.lastUptimeSec = uptimeSec;
-    record.minUptimeSec = s_entry.minUptimeSec == 0xFFFFFFFF ? 0 : s_entry.minUptimeSec;
-    record.reason = s_entry.reason;
-    s_writeFailed = !writeRecord(record);
-}
-
-bool RestartLog::writeFailed() {
-    return s_writeFailed;
+    return entry;
 }

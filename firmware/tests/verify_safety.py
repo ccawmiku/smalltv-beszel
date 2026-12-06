@@ -38,9 +38,12 @@ assert 'if (f < 0) f = 0;' not in beszel
 assert 'contentLength > MAX_BRIDGE_BYTES' in beszel
 assert 'MAX_BRIDGE_BYTES = 8192' in beszel
 assert 'bridge size rejected' in beszel
+assert 'new (std::nothrow) char[contentLength + 1]' in beszel
+assert 'stream.readBytes' not in beszel
+assert 'const BeszelSnapshot previous' not in beszel
 # RAM 读数需要总量，缺失时退回百分比
 assert 'ramTotalMb' in beszel
-# 字体缓存必须在 HTTP/JSON 分配前无条件释放：这是防复位的必要步骤，不是性能浪费
+# 保留稳定基线在 HTTP/JSON 分配前先释放字体缓存的行为。
 assert 'Display::releaseFont();' in beszel
 assert 'getFreeHeap() < 24000' not in beszel
 # 数据未变化时不应重置 fetchedAtMs，否则会触发无意义的重绘
@@ -72,27 +75,35 @@ loop_body = main.split('void loop()', 1)[1]
 assert 'WIFI_OFF' not in loop_body, 'loop() must not power down the radio'
 assert 'WiFi.reconnect()' in loop_body, 'loop() should use a gentle reconnect'
 # 复位原因必须上报，便于定位异常重启
-assert 'reset_reason' in web
+assert 'doc["reset_reason"] = reset.reason;' in web
+assert 'doc["reset_info"] = ESP.getResetReason();' in web
+assert 'doc["exception_cause"] = reset.exccause;' in web
+assert 'doc["exception_epc"] = reset.epc1;' in web
+assert 'doc["last_reset_stage"] = ResetTrace::previousStage();' in web
+assert 'ResetTrace::begin();' in main
+trace = read('core/reset_trace.cpp')
+assert 'rtcUserMemoryWrite' in trace and 'LittleFS' not in trace
+assert 'constexpr uint32_t OFFSET = 124;' in trace
+for origin in ('SettingsRestart', 'ImportRestart', 'ManualRestart', 'OtaRestart'):
+    assert f'ResetTrace::mark(ResetTrace::Stage::{origin});' in web
 # 跨重启审计：记录启动次数与上轮存活时长，偶发重启后可远程追溯
 assert 'boot_count' in web and 'last_uptime_s' in web
 restart_log = (FIRMWARE / 'core/restart_log.cpp').read_text(encoding='utf-8')
-# 审计只能写 RTC 内存：写 LittleFS 会磨损文件系统并导致运行数小时后崩溃
 assert 'LittleFS' not in restart_log
-assert 'rtcUserMemoryWrite' in restart_log
+assert 'rtcUserMemoryWrite' in restart_log and 'rtcUserMemoryRead' in restart_log
+assert 'constexpr uint32_t FIRST_WORD = 32;' in restart_log
+assert 'save(0);' in restart_log
 assert 'RestartLog::tick' in main_source and 'RestartLog::begin' in main_source
 
-# 路由器离线自动唤醒：时序常量与提示文案必须存在
-netwatch = (FIRMWARE / 'core/netwatch.cpp').read_text(encoding='utf-8')
-for token in ('OFFLINE_DETECT_MS = 30000', 'COUNTDOWN_MS = 30000',
-              'WAIT_MS = 300000', 'RESEND_MS = 15000', 'MAX_CYCLES = 2',
-              'RT FAILED', 'WAITING %lus'):
-    assert token in netwatch, token
-assert 'Netwatch::tick(now, mainWifiConnected());' in main_source
-assert 'Netwatch::configure(g_settings);' in main_source
-assert 'wolEnabled' in web and 'wolMacs' in web
-# 默认同时预填当前 MAC 与硬件永久 MAC，规避 MAC 被改导致的唤醒失败
-config = (FIRMWARE / 'core/config.h').read_text(encoding='utf-8')
-assert '50:D2:F5:AA:BB:C0' in config and '4C:36:4E:45:F8:17' in config
-assert 'paintWakeLabel();' in screen
+# The settings must survive a settings POST and both backup formats.
+for api, persisted in (('wolEnabled', 'wol_enabled'), ('pingHost', 'ping_host'), ('wolMacs', 'wol_macs')):
+    assert f'doc["{api}"]' in settings_response
+    assert f'doc["{persisted}"] = s.{api};' in storage
+    assert f'doc["{persisted}"]' in web.split('static void handleImport()', 1)[1]
+netwatch = read('core/netwatch.cpp')
+assert netwatch.index('if (!enabled) return;') < netwatch.index('online = probe();')
+assert 'policy =' not in netwatch.split('void Netwatch::tick(', 1)[1].split('const char* Netwatch::state', 1)[0]
+assert 'uint8_t packet[102];' in netwatch and 'WOL_PORT = 9;' in netwatch
+assert 'constexpr int WAKE_Y = SCREEN_H - 8;' in screen
 
 print('security/redraw guards: passed')

@@ -1,8 +1,52 @@
 #include "lamps.h"
 #include "local_clock.h"
+#include "wol_policy.h"
 #include <cassert>
 
+static void verifyWakePolicy() {
+    using namespace Wol;
+    Policy policy;
+    const uint32_t start = UINT32_MAX - 15000U;
+    assert(!policy.update(start, false) && policy.phase() == Phase::Checking);
+    assert(!policy.update(start + OfflineMs - 1, false) && policy.phase() == Phase::Checking);
+    const uint32_t countdown = start + OfflineMs;
+    assert(!policy.update(countdown, false) && policy.phase() == Phase::Countdown);
+    assert(policy.remaining(countdown) == 30);
+    assert(policy.remaining(countdown + 29999U) == 1);
+    const uint32_t zero = countdown + CountdownMs;
+    assert(!policy.update(zero, false) && policy.phase() == Phase::Zero);
+    assert(policy.remaining(zero) == 0 && !policy.sendDue(zero + ZeroMs - 1));
+    const uint32_t first = zero + ZeroMs;
+    assert(policy.update(first, false) && policy.phase() == Phase::Waiting);
+    for (uint32_t delay = ResendMs; delay < 2 * WaitMs; delay += ResendMs) {
+        assert(!policy.update(first + delay - 1, false));
+        assert(policy.update(first + delay, false));
+        assert(!policy.update(first + delay + 1, false));
+    }
+    assert(!policy.update(first + 2 * WaitMs, false) && policy.phase() == Phase::Failed);
+    assert(!policy.update(first + 2 * WaitMs + ResendMs, false));
+    assert(!policy.update(first + 2 * WaitMs + 2 * ResendMs, true) && policy.phase() == Phase::Online);
+
+    Policy recovered;
+    assert(!recovered.update(0, false));
+    assert(!recovered.update(OfflineMs, false));
+    assert(!recovered.update(OfflineMs + CountdownMs, false));
+    assert(!recovered.update(OfflineMs + CountdownMs + ZeroMs, true));
+    assert(recovered.phase() == Phase::Online);
+
+    Policy reconnect;
+    reconnect.update(start, false);
+    reconnect.update(countdown, false);
+    reconnect.update(zero, false);
+    assert(reconnect.update(first, false));
+    // The transport may miss a probe or send slot during Wi-Fi reassociation.
+    assert(reconnect.update(first + WaitMs + 5500U, false));
+    assert(!reconnect.update(first + WaitMs + 5600U, false));
+    assert(!reconnect.update(first + 2 * WaitMs, false) && reconnect.phase() == Phase::Failed);
+}
+
 int main() {
+    verifyWakePolicy();
     for (int count = 1; count <= 32; ++count) {
         if (count > 1) {
             assert(Lamps::x(0, count) == Lamps::BankLeft);
@@ -15,7 +59,7 @@ int main() {
                 assert(Lamps::x(i - 1, count) + Lamps::size(count) < Lamps::x(i, count));
             }
             const int y = Lamps::y(Lamps::probeY(i, count), count);
-            assert(y > 167 && y + Lamps::size(count) <= 235);
+            assert(y > 167 && y + Lamps::size(count) <= 232);
         }
     }
     assert(Lamps::columns(11) == 6 && Lamps::columns(32) == 8);

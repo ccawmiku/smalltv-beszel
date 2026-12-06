@@ -5,11 +5,12 @@
 #include "runtime.h"
 #include "display.h"
 #include "restart_log.h"
+#include "reset_trace.h"
 #include "netwatch.h"
 #include <ESP8266HTTPUpdateServer.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266WiFi.h>
-#include <user_interface.h>
+#include <Updater.h>
 #include <time.h>
 #include <sys/time.h>
 
@@ -88,21 +89,27 @@ static void handleState() {
     doc["wifi_recoveries"] = mainWifiRecoveries();
     doc["heap"] = ESP.getFreeHeap();
     doc["maxblk"] = ESP.getMaxFreeBlockSize();
-    const rst_info* reset = ESP.getResetInfoPtr();
-    doc["reset_reason"] = static_cast<uint32_t>(reset->reason);
+    doc["min_free_stack"] = ESP.getFreeContStack();
+    const auto& reset = *ESP.getResetInfoPtr();
+    doc["reset_reason"] = reset.reason;
     doc["reset_info"] = ESP.getResetReason();
-    // 异常复位时 exccause/epc 能直接指出崩溃类型与地址
-    doc["exception_cause"] = static_cast<uint32_t>(reset->exccause);
-    doc["exception_epc"] = static_cast<uint32_t>(reset->epc1);
+    doc["exception_cause"] = reset.exccause;
+    doc["exception_epc"] = reset.epc1;
+    doc["last_reset_stage"] = ResetTrace::previousStage();
+    doc["last_reset_stage_ms"] = ResetTrace::previousMillis();
     // 跨重启审计：启动次数、上轮存活时长、历史最短存活，用于定位周期性重启。
     const RestartLog::Entry& boot = RestartLog::current();
     doc["boot_count"] = boot.bootCount;
     doc["last_uptime_s"] = boot.lastUptimeSec;
-    doc["min_uptime_s"] = boot.minUptimeSec == 0xFFFFFFFF ? 0 : boot.minUptimeSec;
-    doc["restart_log_ok"] = !RestartLog::writeFailed();
+    doc["min_uptime_s"] = boot.minUptimeSec;
+    doc["restart_log_ok"] = boot.ok;
     doc["wol_enabled"] = pSettings->wolEnabled;
-    doc["wol_state"] = static_cast<uint32_t>(Netwatch::state());
+    doc["wol_state"] = Netwatch::state();
     doc["wol_sent"] = Netwatch::sentPackets();
+    char wakeLabel[16];
+    uint16_t wakeColor;
+    Netwatch::label(wakeLabel, wakeColor);
+    doc["wol_label"] = wakeLabel;
     doc["bridge_http"] = mainLastBridgeHttp();
     doc["bridge_valid"] = snapshot->valid;
     doc["bridge_fresh"] = snapshot->fresh;
@@ -273,9 +280,10 @@ static void handlePostSettings() {
         sendError(400, "状态颜色必须包含 5 个 0–9 的整数");
         return;
     }
-    if (doc["wolEnabled"].is<bool>()) updated.wolEnabled = doc["wolEnabled"].as<bool>();
-    applyString(doc, "pingHost", updated.pingHost, false);
-    applyString(doc, "wolMacs", updated.wolMacs, false);
+    if (!Storage::applyWakeSettings(doc["wolEnabled"], doc["pingHost"], doc["wolMacs"], updated)) {
+        sendError(400, "探测地址须为 IPv4 地址，唤醒 MAC 须为 1–8 个不同的单播 MAC，以逗号分隔");
+        return;
+    }
     Storage::normalize(updated);
     if (updated.nightEnabled && updated.nightStart == updated.nightEnd) {
         sendError(400, "夜间模式的开始时间和结束时间需要不同");
@@ -300,6 +308,8 @@ static void handlePostSettings() {
     sendJson(reply);
     if (restart) {
         delay(300);
+        ResetTrace::mark(ResetTrace::Stage::SettingsRestart);
+        RestartLog::save(millis());
         ESP.restart();
     }
 }
@@ -334,8 +344,9 @@ static void handleImport() {
 
     Settings imported;
     if (!Storage::applyRotateSec(doc["rotate_sec"], imported)
-        || !Storage::applyStatusColors(doc["status_colors"], imported)) {
-        sendError(400, "备份中的高亮轮换间隔或状态颜色无效");
+        || !Storage::applyStatusColors(doc["status_colors"], imported)
+        || !Storage::applyWakeSettings(doc["wol_enabled"], doc["ping_host"], doc["wol_macs"], imported)) {
+        sendError(400, "备份中的轮换间隔、状态颜色或自动唤醒设置无效");
         return;
     }
 
@@ -357,6 +368,8 @@ static void handleImport() {
     reply["restart"] = true;
     sendJson(reply);
     delay(300);
+    ResetTrace::mark(ResetTrace::Stage::ImportRestart);
+    RestartLog::save(millis());
     ESP.restart();
 }
 
@@ -367,6 +380,8 @@ static void handleReboot() {
     reply["restart"] = true;
     sendJson(reply);
     delay(300);
+    ResetTrace::mark(ResetTrace::Stage::ManualRestart);
+    RestartLog::save(millis());
     ESP.restart();
 }
 
@@ -415,6 +430,12 @@ void Web::begin(Settings& settings) {
         server.send_P(200, "text/html; charset=utf-8", RECOVERY_PAGE);
     });
     updater.setup(&server, "/update");
+    Update.onEnd([] {
+        if (!Update.hasError()) {
+            ResetTrace::mark(ResetTrace::Stage::OtaRestart);
+            RestartLog::save(millis());
+        }
+    });
     // ESP8266HTTPUpdateServer writes via Update.write(); its progress callback is
     // not guaranteed to fire. Keep OTA UI independent from upload timing.
 

@@ -1,5 +1,6 @@
 #include "storage.h"
 #include "config.h"
+#include "netwatch.h"
 #include <LittleFS.h>
 #include <EEPROM.h>
 #include <stdint.h>
@@ -67,8 +68,6 @@ void Storage::normalize(Settings& s) {
     if (s.bridgeUrl.length() > 160) s.bridgeUrl.remove(160);
     if (s.deviceOrder.length() > 160) s.deviceOrder = "";
     if (!validRotateSec(s.rotateSec)) s.rotateSec = Settings{}.rotateSec;
-    if (s.pingHost.length() > 39 || s.pingHost.isEmpty()) s.pingHost = DEFAULT_PING_HOST;
-    if (s.wolMacs.isEmpty() || s.wolMacs.length() > 79) s.wolMacs = DEFAULT_WOL_MACS;
     for (size_t i = 0; i < sizeof(s.statusColors); ++i) {
         if (s.statusColors[i] > 9) s.statusColors[i] = static_cast<uint8_t>(i);
     }
@@ -96,6 +95,19 @@ bool Storage::applyStatusColors(JsonVariantConst value, Settings& s) {
         colors[i++] = static_cast<uint8_t>(color);
     }
     memcpy(s.statusColors, colors, sizeof(colors));
+    return true;
+}
+
+bool Storage::applyWakeSettings(JsonVariantConst enabled, JsonVariantConst host, JsonVariantConst macs, Settings& s) {
+    if (!enabled.isUnbound() && !enabled.is<bool>()) return false;
+    if (!host.isUnbound() && (!host.is<const char*>() || !Netwatch::validTarget(host.as<const char*>()))) return false;
+    if (!macs.isUnbound()) {
+        uint8_t parsed[Netwatch::MaxMacs][6];
+        if (!macs.is<const char*>() || !Netwatch::parseMacs(macs.as<const char*>(), parsed)) return false;
+    }
+    if (!enabled.isUnbound()) s.wolEnabled = enabled.as<bool>();
+    if (!host.isUnbound()) s.pingHost = host.as<const char*>();
+    if (!macs.isUnbound()) s.wolMacs = macs.as<const char*>();
     return true;
 }
 
@@ -161,9 +173,7 @@ Settings Storage::load() {
     s.showTemperature = doc["show_temperature"] | true;
     applyRotateSec(doc["rotate_sec"], s);
     applyStatusColors(doc["status_colors"], s);
-    s.wolEnabled = doc["wol_enabled"] | false;
-    s.pingHost = doc["ping_host"] | DEFAULT_PING_HOST;
-    s.wolMacs = doc["wol_macs"] | DEFAULT_WOL_MACS;
+    applyWakeSettings(doc["wol_enabled"], doc["ping_host"], doc["wol_macs"], s);
     Storage::normalize(s);
     return s;
 }

@@ -8,6 +8,7 @@
 #include <time.h>
 #include <math.h>
 #include <memory>
+#include <new>
 
 static constexpr int MAX_BRIDGE_BYTES = 8192;
 static int s_lastHttp = 0;
@@ -140,11 +141,6 @@ static bool parseLegacyHosts(JsonArray hosts, BeszelSnapshot& out) {
 
 bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
     s_lastHttp = 0;
-    const BeszelSnapshot previous = out;
-    out = BeszelSnapshot();
-    out.bridgeTs = previous.bridgeTs;
-    out.fetchedAtMs = previous.fetchedAtMs;
-
     if (WiFi.status() != WL_CONNECTED) {
         copyTruncated(out.error, sizeof(out.error), "wifi offline");
         return false;
@@ -154,9 +150,7 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
         return false;
     }
 
-    // VT323-86 的字体缓存很大（源文件 103 KB）。必须在分配 HTTP 和 JSON
-    // 缓冲之前释放，否则首次拉取就会因内存不足复位。
-    // 下次整点重绘会从 LittleFS 重新加载。
+    // 先释放当前字体的堆分配，再准备 HTTP 和 JSON 缓冲。
     Display::releaseFont();
 
     WiFiClient client;
@@ -185,7 +179,7 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
         return false;
     }
 
-    std::unique_ptr<char[]> payload(new char[contentLength + 1]);
+    std::unique_ptr<char[]> payload(new (std::nothrow) char[contentLength + 1]);
     if (!payload) {
         http.end();
         copyTruncated(out.error, sizeof(out.error), "bridge oom");
@@ -194,10 +188,11 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
 
     WiFiClient& stream = http.getStream();
     size_t received = 0;
-    const uint32_t deadline = millis() + 1200;
-    while (received < (size_t)contentLength && millis() < deadline) {
+    const uint32_t started = millis();
+    while (received < (size_t)contentLength && millis() - started < 1200U) {
         const int available = stream.available();
         if (available <= 0) {
+            if (!stream.connected()) break;
             // 让出 CPU 并喂看门狗，避免长时间阻塞触发 WDT 复位
             ESP.wdtFeed();
             yield();
@@ -205,7 +200,7 @@ bool Beszel::fetch(const String& url, BeszelSnapshot& out) {
             continue;
         }
         const size_t want = min<size_t>((size_t)available, (size_t)contentLength - received);
-        const int n = stream.readBytes(payload.get() + received, want);
+        const int n = stream.read(reinterpret_cast<uint8_t*>(payload.get()) + received, want);
         if (n <= 0) break;
         received += (size_t)n;
     }

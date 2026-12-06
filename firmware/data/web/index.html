@@ -73,17 +73,6 @@
         </fieldset>
 
         <fieldset>
-          <legend>路由器离线自动唤醒</legend>
-          <p class="hint">开启后若探测地址持续不通，会自动发送 Wake-on-LAN 魔术包。同一网段才有效。</p>
-          <div class="checks">
-            <label><input name="wolEnabled" type="checkbox"> 启用自动唤醒</label>
-          </div>
-          <label>探测地址<input name="pingHost" type="text" placeholder="192.168.1.1"></label>
-          <label>唤醒 MAC（可填多个，用逗号分隔）<input name="wolMacs" type="text" placeholder="AA:BB:CC:DD:EE:FF"></label>
-          <p class="hint">默认已预填路由器当前 MAC 与网卡硬件永久 MAC：这台机器的 MAC 被改过，关机后固件可能按任意一个匹配，所以两个都发。</p>
-        </fieldset>
-
-        <fieldset>
           <legend>状态灯颜色</legend>
           <p class="hint">每种状态可单独选择颜色；低亮用于闪烁的暗相和无流量指示。</p>
           <label>正常<select name="statusColor0"></select></label>
@@ -91,6 +80,14 @@
           <label>危险<select name="statusColor2"></select></label>
           <label>未知<select name="statusColor3"></select></label>
           <label>低亮<select name="statusColor4"></select></label>
+        </fieldset>
+
+        <fieldset>
+          <legend>路由器离线自动唤醒</legend>
+          <div class="checks"><label><input name="wolEnabled" type="checkbox"> 启用自动唤醒</label></div>
+          <label>探测地址<input name="pingHost" maxlength="15" placeholder="192.168.1.1" required></label>
+          <label>唤醒 MAC<input name="wolMacs" maxlength="160" placeholder="50:D2:F5:AA:BB:C0, 4C:36:4E:45:F8:17" required></label>
+          <p class="hint">可填 1–8 个不同的 MAC，以逗号分隔。路由器离线时小电视仍需连着 Wi-Fi 才能发包。</p>
         </fieldset>
 
         <div class="save-row">
