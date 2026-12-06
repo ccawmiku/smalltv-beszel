@@ -85,6 +85,7 @@ static void handleState() {
     doc["wifi_recoveries"] = mainWifiRecoveries();
     doc["heap"] = ESP.getFreeHeap();
     doc["maxblk"] = ESP.getMaxFreeBlockSize();
+    doc["min_free_stack"] = ESP.getFreeContStack();
     const auto& reset = *ESP.getResetInfoPtr();
     doc["reset_reason"] = reset.reason;
     doc["reset_info"] = ESP.getResetReason();

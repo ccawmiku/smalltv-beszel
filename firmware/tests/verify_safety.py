@@ -38,9 +38,12 @@ assert 'if (f < 0) f = 0;' not in beszel
 assert 'contentLength > MAX_BRIDGE_BYTES' in beszel
 assert 'MAX_BRIDGE_BYTES = 8192' in beszel
 assert 'bridge size rejected' in beszel
+assert 'new (std::nothrow) char[contentLength + 1]' in beszel
+assert 'stream.readBytes' not in beszel
+assert 'const BeszelSnapshot previous' not in beszel
 # RAM 读数需要总量，缺失时退回百分比
 assert 'ramTotalMb' in beszel
-# 字体缓存必须在 HTTP/JSON 分配前无条件释放：这是防复位的必要步骤，不是性能浪费
+# 保留稳定基线在 HTTP/JSON 分配前先释放字体缓存的行为。
 assert 'Display::releaseFont();' in beszel
 assert 'getFreeHeap() < 24000' not in beszel
 # 数据未变化时不应重置 fetchedAtMs，否则会触发无意义的重绘
