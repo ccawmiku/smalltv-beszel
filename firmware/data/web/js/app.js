@@ -467,6 +467,11 @@ function applySettings(data) {
   form.elements.nightStart.value = formatTimeInput(data.nightStart ?? 1380);
   form.elements.nightEnd.value = formatTimeInput(data.nightEnd ?? 420);
   form.elements.nightBrightness.value = data.nightBrightness ?? 15;
+  if (form.elements.wolEnabled) {
+    form.elements.wolEnabled.checked = Boolean(data.wolEnabled);
+    form.elements.pingHost.value = data.pingHost ?? '192.168.1.1';
+    form.elements.wolMacs.value = data.wolMacs ?? '50:D2:F5:AA:BB:C0, 4C:36:4E:45:F8:17';
+  }
   $('#brightnessOut').textContent = `${form.elements.brightness.value}%`;
   $('#nightBrightnessOut').textContent = `${form.elements.nightBrightness.value}%`;
   if (latestState) {
@@ -514,6 +519,11 @@ form.addEventListener('submit', async (event) => {
     nightEnd: parseTimeInput(form.elements.nightEnd.value),
     nightBrightness: Number(form.elements.nightBrightness.value)
   };
+  if (form.elements.wolEnabled) {
+    payload.wolEnabled = form.elements.wolEnabled.checked;
+    payload.pingHost = form.elements.pingHost.value.trim();
+    payload.wolMacs = form.elements.wolMacs.value.trim();
+  }
   if (payload.nightEnabled && payload.nightStart === payload.nightEnd) {
     setMessage('夜间模式的开始时间和结束时间需要不同', true);
     return;

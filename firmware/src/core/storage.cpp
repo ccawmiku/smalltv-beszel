@@ -1,5 +1,6 @@
 #include "storage.h"
 #include "config.h"
+#include "netwatch.h"
 #include <LittleFS.h>
 #include <EEPROM.h>
 #include <stdint.h>
@@ -97,6 +98,19 @@ bool Storage::applyStatusColors(JsonVariantConst value, Settings& s) {
     return true;
 }
 
+bool Storage::applyWakeSettings(JsonVariantConst enabled, JsonVariantConst host, JsonVariantConst macs, Settings& s) {
+    if (!enabled.isUnbound() && !enabled.is<bool>()) return false;
+    if (!host.isUnbound() && (!host.is<const char*>() || !Netwatch::validTarget(host.as<const char*>()))) return false;
+    if (!macs.isUnbound()) {
+        uint8_t parsed[Netwatch::MaxMacs][6];
+        if (!macs.is<const char*>() || !Netwatch::parseMacs(macs.as<const char*>(), parsed)) return false;
+    }
+    if (!enabled.isUnbound()) s.wolEnabled = enabled.as<bool>();
+    if (!host.isUnbound()) s.pingHost = host.as<const char*>();
+    if (!macs.isUnbound()) s.wolMacs = macs.as<const char*>();
+    return true;
+}
+
 Settings Storage::load() {
     Settings s;
     File f = LittleFS.open(CFG_PATH, "r");
@@ -159,6 +173,7 @@ Settings Storage::load() {
     s.showTemperature = doc["show_temperature"] | true;
     applyRotateSec(doc["rotate_sec"], s);
     applyStatusColors(doc["status_colors"], s);
+    applyWakeSettings(doc["wol_enabled"], doc["ping_host"], doc["wol_macs"], s);
     Storage::normalize(s);
     return s;
 }
@@ -187,6 +202,9 @@ void Storage::encode(JsonDocument& doc, const Settings& s) {
     doc["invert_display"] = s.invertDisplay;
     doc["show_temperature"] = s.showTemperature;
     doc["rotate_sec"] = s.rotateSec;
+    doc["wol_enabled"] = s.wolEnabled;
+    doc["ping_host"] = s.pingHost;
+    doc["wol_macs"] = s.wolMacs;
     JsonArray statusColors = doc["status_colors"].to<JsonArray>();
     for (uint8_t color : s.statusColors) statusColors.add(color);
 }

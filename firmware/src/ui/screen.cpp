@@ -6,6 +6,7 @@
 #include "theme.h"
 #include "character_asset.h"
 #include "clock_glyphs.h"
+#include "netwatch.h"
 #include <sys/time.h>
 
 namespace {
@@ -22,6 +23,10 @@ constexpr int CLOCK_RULE_Y = 72;
 constexpr int PROBE_RULE_Y = 178;
 constexpr int VALUE_Y = 210;
 constexpr int VALUE_H = 22;
+constexpr int WAKE_Y = SCREEN_H - 8;
+constexpr int WAKE_LEFT = 120;
+static_assert(VALUE_Y + VALUE_H <= WAKE_Y && 78 + CHARACTER_H <= WAKE_Y);
+char s_lastWake[16]{};
 constexpr int HIDDEN_DIGIT = -2;
 uint8_t s_statusColors[] = {0, 1, 2, 3, 4};
 char s_lastValue[28]{};
@@ -310,6 +315,7 @@ bool allDevicesSteadyGreen(const BeszelSnapshot& snapshot) {
 }
 
 void clearBelowClock() {
+    s_lastWake[0] = '\0';
     for (int y = CLOCK_RULE_Y + 1; y < SCREEN_H; y += 40) {
         tft.fillRect(0, y, SCREEN_W, min(40, SCREEN_H - y), Theme::BG);
         yield();
@@ -371,11 +377,25 @@ void paintFooter(bool fresh, bool wifiConnected) {
     s_lastFresh = fresh;
     s_lastWifi = wifiConnected;
 }
+
+void paintWakeLabel() {
+    char text[16];
+    uint16_t color;
+    Netwatch::label(text, color);
+    if (strcmp(s_lastWake, text) == 0) return;
+    strlcpy(s_lastWake, text, sizeof(s_lastWake));
+    tft.fillRect(WAKE_LEFT, WAKE_Y, SCREEN_W - WAKE_LEFT, 8, Theme::BG);
+    int x = SCREEN_W - 6 - 6 * strlen(text);
+    for (const char* cursor = text; *cursor; ++cursor, x += 6) {
+        tft.drawChar(x, WAKE_Y, *cursor, color, Theme::BG, 1);
+    }
+}
 } // namespace
 
 void Screen::draw(const Settings& settings, const BeszelSnapshot& snapshot,
                   uint32_t nowMs, bool wifiConnected) {
     Display::clear();
+    s_lastWake[0] = '\0';
     s_characterShown = false;
     memcpy(s_statusColors, settings.statusColors, sizeof(s_statusColors));
     paintLabelsAndRules();
@@ -387,6 +407,7 @@ void Screen::draw(const Settings& settings, const BeszelSnapshot& snapshot,
     paintDeviceGroups(settings, snapshot, animationBeat(utc, valid, nowMs),
                       selectedIndicatorIndex(settings, snapshot, nowMs), allDevicesSteadyGreen(snapshot));
     paintFooter(snapshot.valid && snapshot.fresh && wifiConnected, wifiConnected);
+    paintWakeLabel();
 }
 
 void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
@@ -430,4 +451,5 @@ void Screen::tick(const Settings& settings, const BeszelSnapshot& snapshot,
 
     const bool fresh = snapshot.valid && snapshot.fresh && wifiConnected;
     if (fresh != s_lastFresh || wifiConnected != s_lastWifi) paintFooter(fresh, wifiConnected);
+    paintWakeLabel();
 }

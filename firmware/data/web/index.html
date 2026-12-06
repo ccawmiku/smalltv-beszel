@@ -82,6 +82,14 @@
           <label>低亮<select name="statusColor4"></select></label>
         </fieldset>
 
+        <fieldset>
+          <legend>路由器离线自动唤醒</legend>
+          <div class="checks"><label><input name="wolEnabled" type="checkbox"> 启用自动唤醒</label></div>
+          <label>探测地址<input name="pingHost" maxlength="15" placeholder="192.168.1.1" required></label>
+          <label>唤醒 MAC<input name="wolMacs" maxlength="160" placeholder="50:D2:F5:AA:BB:C0, 4C:36:4E:45:F8:17" required></label>
+          <p class="hint">可填 1–8 个不同的 MAC，以逗号分隔。路由器离线时小电视仍需连着 Wi-Fi 才能发包。</p>
+        </fieldset>
+
         <div class="save-row">
           <span id="message" role="status"></span>
           <button type="submit">保存设置</button>

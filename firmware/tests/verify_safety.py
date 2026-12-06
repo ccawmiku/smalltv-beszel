@@ -95,4 +95,14 @@ assert 'constexpr uint32_t FIRST_WORD = 32;' in restart_log
 assert 'save(0);' in restart_log
 assert 'RestartLog::tick' in main_source and 'RestartLog::begin' in main_source
 
+# The settings must survive a settings POST and both backup formats.
+for api, persisted in (('wolEnabled', 'wol_enabled'), ('pingHost', 'ping_host'), ('wolMacs', 'wol_macs')):
+    assert f'doc["{api}"]' in settings_response
+    assert f'doc["{persisted}"] = s.{api};' in storage
+    assert f'doc["{persisted}"]' in web.split('static void handleImport()', 1)[1]
+netwatch = read('core/netwatch.cpp')
+assert netwatch.index('if (!enabled) return;') < netwatch.index('online = probe();')
+assert 'uint8_t packet[102];' in netwatch and 'WOL_PORT = 9;' in netwatch
+assert 'constexpr int WAKE_Y = SCREEN_H - 8;' in screen
+
 print('security/redraw guards: passed')

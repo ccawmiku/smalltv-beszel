@@ -61,6 +61,9 @@ for (const input of colorInputs) {
 }
 run('applySettings({})');
 assert.equal(Number(form.elements.rotateSec.value), 5, 'legacy settings get the default interval');
+assert.equal(form.elements.wolEnabled.checked, false);
+assert.equal(form.elements.pingHost.value, '192.168.1.1');
+assert.equal(form.elements.wolMacs.value, '50:D2:F5:AA:BB:C0, 4C:36:4E:45:F8:17');
 assert.deepEqual(colorValues(), [0, 1, 2, 3, 4], 'legacy settings get the default palette');
 run('applySettings({ rotateSec: 7, statusColors: [9, null, 2.5, 10, "0"] })');
 assert.equal(Number(form.elements.rotateSec.value), 5, 'ignore an unsupported interval');
@@ -183,11 +186,16 @@ async function verifySettingsAndRotation() {
   assert.deepEqual(lampColors(181), [palette[9], palette[8], palette[7], palette[6]], 'PING uses configured colors');
 
   form.elements.rotateSec.value = '3';
+  form.elements.wolEnabled.checked = true;
+  form.elements.pingHost.value = ' 192.168.1.254 ';
   colorInputs.forEach((input, i) => { input.value = String([5, 9, 8, 7, 5][i]); });
   await handlers.submit({ preventDefault() {} });
   const post = requests.find(request => request.url === '/api/settings' && request.options.method === 'POST');
   const payload = JSON.parse(post.options.body);
   assert.equal(payload.rotateSec, 3);
+  assert.equal(payload.wolEnabled, true);
+  assert.equal(payload.pingHost, '192.168.1.254');
+  assert.equal(payload.wolMacs.split(',').length, 2);
   assert.deepEqual(payload.statusColors, [5, 9, 8, 7, 5], 'save five integer indices, allowing repeated colors');
   painted.length = 0;
   run('drawPreview(snapshot)');

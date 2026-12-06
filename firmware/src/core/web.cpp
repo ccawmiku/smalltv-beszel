@@ -6,6 +6,7 @@
 #include "display.h"
 #include "restart_log.h"
 #include "reset_trace.h"
+#include "netwatch.h"
 #include <ESP8266HTTPUpdateServer.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266WiFi.h>
@@ -67,6 +68,9 @@ static void settingsDoc(JsonDocument& doc, const Settings& s, bool masked) {
     doc["invertDisplay"] = s.invertDisplay;
     doc["showTemperature"] = s.showTemperature;
     doc["rotateSec"] = s.rotateSec;
+    doc["wolEnabled"] = s.wolEnabled;
+    doc["pingHost"] = s.pingHost;
+    doc["wolMacs"] = s.wolMacs;
     JsonArray statusColors = doc["statusColors"].to<JsonArray>();
     for (uint8_t color : s.statusColors) statusColors.add(color);
 }
@@ -99,6 +103,13 @@ static void handleState() {
     doc["last_uptime_s"] = boot.lastUptimeSec;
     doc["min_uptime_s"] = boot.minUptimeSec;
     doc["restart_log_ok"] = boot.ok;
+    doc["wol_enabled"] = pSettings->wolEnabled;
+    doc["wol_state"] = Netwatch::state();
+    doc["wol_sent"] = Netwatch::sentPackets();
+    char wakeLabel[16];
+    uint16_t wakeColor;
+    Netwatch::label(wakeLabel, wakeColor);
+    doc["wol_label"] = wakeLabel;
     doc["bridge_http"] = mainLastBridgeHttp();
     doc["bridge_valid"] = snapshot->valid;
     doc["bridge_fresh"] = snapshot->fresh;
@@ -269,6 +280,10 @@ static void handlePostSettings() {
         sendError(400, "状态颜色必须包含 5 个 0–9 的整数");
         return;
     }
+    if (!Storage::applyWakeSettings(doc["wolEnabled"], doc["pingHost"], doc["wolMacs"], updated)) {
+        sendError(400, "探测地址须为 IPv4 地址，唤醒 MAC 须为 1–8 个不同的单播 MAC，以逗号分隔");
+        return;
+    }
     Storage::normalize(updated);
     if (updated.nightEnabled && updated.nightStart == updated.nightEnd) {
         sendError(400, "夜间模式的开始时间和结束时间需要不同");
@@ -329,8 +344,9 @@ static void handleImport() {
 
     Settings imported;
     if (!Storage::applyRotateSec(doc["rotate_sec"], imported)
-        || !Storage::applyStatusColors(doc["status_colors"], imported)) {
-        sendError(400, "备份中的高亮轮换间隔或状态颜色无效");
+        || !Storage::applyStatusColors(doc["status_colors"], imported)
+        || !Storage::applyWakeSettings(doc["wol_enabled"], doc["ping_host"], doc["wol_macs"], imported)) {
+        sendError(400, "备份中的轮换间隔、状态颜色或自动唤醒设置无效");
         return;
     }
 

@@ -13,6 +13,7 @@
 #include "screen.h"
 #include "restart_log.h"
 #include "reset_trace.h"
+#include "netwatch.h"
 
 static Settings g_settings;
 static BeszelSnapshot g_snapshot;
@@ -45,6 +46,7 @@ void mainTriggerRefresh() { g_refreshRequested = true; }
 void mainSettingsChanged() {
     g_settingsDirty = true;
     g_refreshRequested = true;
+    Netwatch::configure(g_settings);
     Beszel::applyDeviceOrder(g_snapshot, g_settings.deviceOrder);
     g_snapshot.fetchedAtMs = millis();
 }
@@ -183,6 +185,7 @@ void setup() {
     }
 
     ResetTrace::mark(ResetTrace::Stage::Web);
+    Netwatch::configure(g_settings);
     Web::begin(g_settings);
 
     if (!g_apMode) {
@@ -263,6 +266,7 @@ void loop() {
         Display::setInvert(g_settings.invertDisplay);
     }
 
+    if (!g_apMode) Netwatch::tick(mainWifiConnected());
     static uint32_t lastTick = 0;
     const uint32_t tickTime = millis();
     if (tickTime - lastTick >= 50) {
